@@ -7,7 +7,7 @@ export function HomePage() {
     <PagePlaceholder title="Home" wireframe="WF-01">
       <Link
         to="/create"
-        className="rounded-xl bg-brand-600 px-4 py-3 text-center font-medium text-white active:bg-brand-700"
+        className="rounded-xl bg-brand-500 px-4 py-3 text-center font-bold text-on-brand active:bg-brand-600"
       >
         Create room
       </Link>
