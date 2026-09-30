@@ -12,7 +12,7 @@ export function PagePlaceholder({ title, wireframe, children }: PagePlaceholderP
   return (
     <section className="flex flex-col gap-3">
       <h1 className="text-2xl font-semibold">{title}</h1>
-      {wireframe && <p className="text-sm text-slate-500">Screen {wireframe} – coming soon.</p>}
+      {wireframe && <p className="text-sm text-muted">Screen {wireframe} – coming soon.</p>}
       {children}
     </section>
   );
