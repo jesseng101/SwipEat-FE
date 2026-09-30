@@ -6,9 +6,10 @@ import { Link, Outlet } from 'react-router-dom';
  */
 export function AppLayout() {
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col bg-white shadow-sm">
-      <header className="flex h-14 items-center border-b border-slate-200 px-4">
-        <Link to="/" className="text-lg font-bold text-brand-600">
+    <div className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col bg-surface shadow-sm">
+      <header className="flex h-14 items-center border-b border-line px-4">
+        <Link to="/" className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
+          <img src="/favicon.svg" alt="" className="size-7" />
           SwipEat
         </Link>
       </header>

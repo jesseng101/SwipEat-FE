@@ -77,7 +77,11 @@ Tests sit next to the code they cover as `*.test.ts(x)`.
 - **API:** request/response shapes, error codes and socket events follow the API contract agreed with the backend. Switch on the error `code`, never on `message`, and never show raw server text to users.
 - **Mocks:** a mock handler must return exactly what the real endpoint returns (same fields, same error codes), so switching `VITE_USE_MOCK` off changes nothing in the UI. Tests use the same handlers; a request with no handler fails the test.
 - **Validation:** client-side checks are for instant feedback only and use the same rules as the backend; the backend stays the authority.
-- **Styling:** Tailwind utility classes; brand colours are `brand-50`, `brand-500`, `brand-600`, `brand-700`.
+- **Styling:** Tailwind utility classes with the "Mango" palette defined in `src/index.css` (font: Be Vietnam Pro).
+  - Brand yellow `brand-50` … `brand-800`; main buttons are `bg-brand-500 text-on-brand` (dark text – never white on yellow), pressed `bg-brand-600`, soft backgrounds `bg-brand-100`.
+  - Brand-coloured text or links on white use `text-brand-800` (lighter shades fail contrast).
+  - Neutrals: `bg-app` (page), `bg-surface` (cards), `bg-field` (inputs), `border-line`, `text-ink`, `text-muted`.
+  - Secondary accent (e.g. the "You" tag): `accent-50/100/600/700`. States: `danger-50/600`, `warn-50/700`, `ok-600`.
 
 ## Git workflow
 

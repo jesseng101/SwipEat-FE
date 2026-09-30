@@ -1,10 +1,41 @@
 @import 'tailwindcss';
 
+/*
+ * "Mango" palette (chosen 30 Sep 2026).
+ * Brand yellow is light, so text on brand-400/500 uses `on-brand` (dark), never white,
+ * and brand-coloured text on white uses brand-800 for contrast.
+ */
 @theme {
-  --color-brand-50: #fff7ed;
-  --color-brand-500: #f97316;
-  --color-brand-600: #ea580c;
-  --color-brand-700: #c2410c;
+  --font-sans: 'Be Vietnam Pro', ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand-50: #fffbeb;
+  --color-brand-100: #fef3c7;
+  --color-brand-200: #fde68a;
+  --color-brand-300: #fcd34d;
+  --color-brand-400: #fcc63a;
+  --color-brand-500: #fbbf24;
+  --color-brand-600: #f59e0b;
+  --color-brand-700: #b45309;
+  --color-brand-800: #92400e;
+  --color-on-brand: #1c1917;
+
+  --color-accent-50: #ecfeff;
+  --color-accent-100: #cffafe;
+  --color-accent-600: #0891b2;
+  --color-accent-700: #0e7490;
+
+  --color-app: #fffbeb;
+  --color-surface: #ffffff;
+  --color-field: #fffdf5;
+  --color-line: #f1e6c8;
+  --color-ink: #1c1917;
+  --color-muted: #78716c;
+
+  --color-danger-50: #fee2e2;
+  --color-danger-600: #dc2626;
+  --color-warn-50: #fef3c7;
+  --color-warn-700: #b45309;
+  --color-ok-600: #16a34a;
 }
 
 html,
@@ -14,6 +45,6 @@ body,
 }
 
 body {
-  @apply bg-slate-100 text-slate-900 antialiased;
+  @apply bg-app font-sans text-ink antialiased;
   -webkit-tap-highlight-color: transparent;
 }
