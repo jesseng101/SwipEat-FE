@@ -24,6 +24,11 @@ export const NICKNAME_MIN_LENGTH = 2;
 export const NICKNAME_MAX_LENGTH = 20;
 /** Unicode letters, combining marks and numbers, separated by single spaces. */
 export const NICKNAME_PATTERN = /^[\p{L}\p{M}\p{N}]+(?: [\p{L}\p{M}\p{N}]+)*$/u;
+/**
+ * Marks that turn letters/digits into emoji: enclosing marks (keycap U+20E3 in "1️⃣",
+ * circle U+20DD) and variation selectors (U+FE0F). Rejected even though they are \p{M}.
+ */
+export const NICKNAME_FORBIDDEN_PATTERN = /[\p{Me}\p{Variation_Selector}]/u;
 
 /** Reference point label: address or place name shown in the Lobby (BR-03). */
 export const REFERENCE_LABEL_MAX_LENGTH = 255;
@@ -85,7 +90,7 @@ export const nicknameSchema = z
       });
       return;
     }
-    if (!NICKNAME_PATTERN.test(nickname)) {
+    if (!NICKNAME_PATTERN.test(nickname) || NICKNAME_FORBIDDEN_PATTERN.test(nickname)) {
       ctx.addIssue({
         code: 'custom',
         message: 'Nickname may only contain letters, numbers and single spaces.',
