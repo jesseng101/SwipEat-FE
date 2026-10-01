@@ -27,6 +27,97 @@ Routes available so far (screens are placeholders until each story is built):
 | `/join/:roomCode` | Join room – share links land here    |
 | `/room/:roomCode` | Lobby                                |
 
+## Epic 1 mock API (F2)
+
+With `VITE_USE_MOCK=true`, MSW serves create, preview, join, lobby and leave REST
+requests. Responses follow the Epic 1 DTOs; nickname and request validation use
+the same T3 schemas as the BE. Preview uses `GET /api/v1/rooms/:roomCode` and
+invite links use `/join/:roomCode`, following the task breakdown, BA decisions
+and current BE implementation. The BE contract file still labels itself v0.1;
+its older preview/share-link paths must be updated by the contract owner.
+
+| Room code | Scenario                                            | Fixture host token    |
+| --------- | --------------------------------------------------- | --------------------- |
+| `AB12CD`  | Active, 1 participant                               | `mock-token-AB12CD-1` |
+| `FIVE00`  | Active, 5 participants; Vy is in grace period       | `mock-token-FIVE00-1` |
+| `FULL00`  | Full, 10 participants including one in grace period | `mock-token-FULL00-1` |
+| `CLOSED`  | Closed; preview/join return `ROOM_CLOSED`           | —                     |
+| `EXPIRE`  | Expired; preview/join/lobby return `ROOM_EXPIRED`   | `mock-token-EXPIRE-1` |
+| `NOTFND`  | Not found                                           | —                     |
+
+Fixture participant tokens follow `mock-token-<ROOMCODE>-<position>` (starting at
+1). These tokens are only for local mocks. To view the five-person Lobby once
+F6 is built, save the fixture session in the browser console and open `/room/FIVE00`:
+
+```js
+localStorage.setItem(
+  'swipeat:session:FIVE00',
+  JSON.stringify({
+    participantId: '00000000-0000-4000-8000-000000000101',
+    participantToken: 'mock-token-FIVE00-1',
+  }),
+);
+```
+
+Creating or joining returns a new mock token. Subsequent lobby and leave requests
+must use that token. Guest Leave releases the nickname and slot. Host Leave
+requires a connected successor when one exists; otherwise it closes the room.
+Lobby reads always return `lastEvent.type = 'SNAPSHOT'`.
+
+Force any BE error code on a handled room endpoint using the development-only
+`x-swipeat-mock-error` header. For example, in the browser console while mocks are on:
+
+```js
+await fetch('http://localhost:4000/api/v1/rooms', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'x-swipeat-mock-error': 'ROOM_CODE_UNAVAILABLE',
+  },
+  body: JSON.stringify({
+    nickname: 'Bảo',
+    referencePoint: { lat: 10.7725, lng: 106.658, label: 'HCMUT' },
+  }),
+}).then((response) => response.json());
+```
+
+Supported codes: `VALIDATION_ERROR`, `INVALID_ROOM_CODE`, `INVALID_SESSION`,
+`NOT_A_PARTICIPANT`, `NOT_FOUND`, `ROOM_NOT_FOUND`, `ROOM_FULL`, `NICKNAME_TAKEN`,
+`ROOM_CLOSED`, `ROOM_EXPIRED`, `NEW_HOST_REQUIRED`, `INVALID_NEW_HOST`,
+`RATE_LIMITED`, `INTERNAL_ERROR`, `ROOM_CODE_UNAVAILABLE`. Unknown header values
+are ignored. Alternatively, tests can use `server.use(...)` to override one response.
+The API client does not send this header in normal application requests.
+
+Mock REST state is saved separately under `swipeat:mock:rooms:v1` in localStorage.
+Refreshing preserves created rooms, joined sessions, host transfers and Leave;
+the next REST request also reads changes from other tabs on the same FE origin.
+Browsers with Web Locks serialize mock requests across tabs, including concurrent
+joins. Without Web Locks, requests are serialized within each tab; concurrent
+mutations from different tabs should be tested against the real BE. If storage
+is blocked at initialization, mocks fall back to memory and cannot survive reloads.
+Cross-device synchronization, socket events and grace timers require the real BE
+and F7 integration. MSW only simulates REST here.
+
+To reset just the mock rooms, remove their key and reload (existing mock sessions
+then become invalid):
+
+```js
+localStorage.removeItem('swipeat:mock:rooms:v1');
+location.reload();
+```
+
+The room API validates successful JSON with Zod before returning it to screens.
+Missing or invalid DTO fields produce `ApiError` with code `INVALID_RESPONSE`,
+which uses the safe error mapper. This check also applies to the real BE when
+`VITE_USE_MOCK=false`; it does not change the request/response contract.
+Room API helpers normalize and check the room code before building its URL;
+invalid codes reject with `INVALID_ROOM_CODE` without sending a request. The BE
+still validates incoming requests and remains authoritative for room availability,
+capacity and nickname uniqueness. Stored sessions require a UUID participant id
+and a nonempty token using the BE base64url alphabet; corrupt sessions are
+discarded. The API client also rejects unusable tokens with `INVALID_SESSION`
+before building the Authorization header.
+
 ## Environment variables
 
 | Name            | Local value             | Notes                                                                    |
