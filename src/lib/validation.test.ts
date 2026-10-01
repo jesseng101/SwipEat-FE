@@ -61,6 +61,27 @@ describe('nickname', () => {
   ])('%j fails with rule %s (drives the error message)', (input, rule) => {
     expect(ruleOf(nicknameSchema.safeParse(input))).toBe(rule);
   });
+
+  // Emoji built from \p{N}/\p{L} + combining marks slip past NICKNAME_PATTERN alone.
+  it.each([
+    ['keycap 1️⃣', '1️⃣'],
+    ['keycap after a name', 'An 1️⃣'],
+    ['keycap without variation selector', 'An1⃣'],
+    ['circled letter A⃝', 'A⃝'],
+    ['digit with emoji variation selector', 'An2️'],
+  ])('rejects %s with rule charset', (_label, input) => {
+    expect(ruleOf(nicknameSchema.safeParse(input))).toBe('charset');
+  });
+
+  it.each([
+    ['Vietnamese accents', 'Nguyễn Bảo'],
+    ['decomposed accents (normalized to NFC)', 'Bảo'],
+    ['Thai combining vowels', 'สมชาย'],
+    ['Hindi combining vowel signs', 'राम'],
+    ['letters and digits', 'An 2005'],
+  ])('still accepts %s', (_label, input) => {
+    expect(nicknameSchema.safeParse(input).success).toBe(true);
+  });
 });
 
 describe('room code', () => {
