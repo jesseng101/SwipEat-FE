@@ -166,25 +166,31 @@ describe('Join room (F5)', () => {
     await ready();
     expect(getSession('AB12CD')).toBeNull();
   });
-  it('preserves a stored session on a temporary lookup failure and retries without creating membership', async () => {
-    saveSession('AB12CD', fixtureSession());
-    const lobby = vi
-      .spyOn(rooms, 'getLobby')
-      .mockRejectedValue(new ApiError('NETWORK_ERROR', 'Private details', 0));
-    const preview = vi.spyOn(rooms, 'getPreview');
-    const join = vi.spyOn(rooms, 'joinRoom');
-    const { router } = renderJoin();
-    await screen.findByRole('heading', { name: 'Unable to join room' });
-    expect(screen.getByRole('alert')).toHaveTextContent(getErrorMessage('NETWORK_ERROR'));
-    expect(getSession('AB12CD')).toEqual(fixtureSession());
-    expect(preview).not.toHaveBeenCalled();
-    expect(join).not.toHaveBeenCalled();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    lobby.mockRestore();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/room/AB12CD'));
-    expect(join).not.toHaveBeenCalled();
-  });
+  it.each([
+    ['NETWORK_ERROR', 0],
+    ['NOT_FOUND', 404],
+  ])(
+    'preserves a stored session on %s and retries without creating membership',
+    async (code, status) => {
+      saveSession('AB12CD', fixtureSession());
+      const lobby = vi
+        .spyOn(rooms, 'getLobby')
+        .mockRejectedValue(new ApiError(code, 'Private details', status));
+      const preview = vi.spyOn(rooms, 'getPreview');
+      const join = vi.spyOn(rooms, 'joinRoom');
+      const { router } = renderJoin();
+      await screen.findByRole('heading', { name: 'Unable to join room' });
+      expect(screen.getByRole('alert')).toHaveTextContent(getErrorMessage(code));
+      expect(getSession('AB12CD')).toEqual(fixtureSession());
+      expect(preview).not.toHaveBeenCalled();
+      expect(join).not.toHaveBeenCalled();
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      lobby.mockRestore();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(router.state.location.pathname).toBe('/room/AB12CD'));
+      expect(join).not.toHaveBeenCalled();
+    },
+  );
   it.each(['ROOM_CLOSED', 'ROOM_EXPIRED'])(
     'shows %s from session lookup and blocks onboarding',
     async (code) => {
@@ -501,6 +507,12 @@ describe('Join room (F5)', () => {
     expect(lock.mock.calls.filter(([name]) => name === 'swipeat:join:AB12CD')).toHaveLength(2);
     const state = await rooms.getLobby('AB12CD', getSession('AB12CD')!.participantToken);
     expect(state.room.participantCount).toBe(2);
-    expect(within(first.container).getByRole('heading', { name: 'Lobby' })).toBeInTheDocument();
+    // Router state can update before React commits the destination screen.
+    // Wait for both rendered tabs as well as the route and membership checks above.
+    for (const tab of [first, second]) {
+      expect(
+        await within(tab.container).findByRole('heading', { name: 'Lobby' }),
+      ).toBeInTheDocument();
+    }
   });
 });

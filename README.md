@@ -192,6 +192,49 @@ Automated tests cover onboarding, session restoration, full-room reentry, safe
 errors, nickname boundaries, changing availability, duplicate submissions, late
 responses, React StrictMode, storage recovery and simultaneous tab submissions.
 
+### Check F5 with the real backend
+
+Use the BE/FE setup in **Check F4 with the real backend**, with
+`VITE_USE_MOCK=false` and matching FE browser origin / BE `FRONTEND_URL`.
+Create a real room first; the demo room codes are available only with mocks.
+
+1. Create a room in browser profile A. Copy its room code from the URL after
+   creation. Open `/join/<ROOMCODE>` in a separate browser profile B or private
+   window, which does not share the Host's saved session.
+2. Expect the selected place and `1/10 people`. A valid nickname enables Join;
+   invalid input keeps it disabled. Try the Host's nickname with different case
+   or outer spaces: the real API returns `NICKNAME_TAKEN`, the input stays
+   editable and displays safe feedback.
+3. Correct the nickname and join. Verify one `POST /api/v1/rooms/<ROOMCODE>/participants`
+   returns `201`, the Guest session is saved and the URL becomes `/room/<ROOMCODE>`.
+   In PostgreSQL, confirm one Host and one Guest with the normalized display name
+   and a hashed token. Do not include participant tokens in logs or screenshots.
+4. A new browser profile opening the same link starts onboarding for a new person.
+   On BE versions that provide `GET /api/v1/rooms/<ROOMCODE>/lobby`, reopening in
+   profile B should restore the saved Guest without another Join request.
+
+Real Preview/Join integration was checked on 7 Oct 2026 against BE `dev` commit
+`5323248` using an isolated PostgreSQL database and a 375px browser with mocks
+disabled. Checks passed for code normalization, nickname collisions, BE validation
+details, persisted Guest identity/token hash, duplicate submissions, network retry
+and session-storage recovery without another Join. Not-found, closed, expired and
+full preview screens passed, including capacity held by grace-period participants.
+Closing, expiring or filling a room after its preview was loaded also prevented
+the final Join and showed the matching error screen.
+
+At that BE commit, `GET /rooms/:roomCode/lobby` is not implemented and returns
+`404 NOT_FOUND`. Existing-session restoration therefore remains pending real BE
+integration; the FE retains the saved credential and displays a safe retry screen
+without creating another participant. This also prevents a second Join from a tab
+that finds another tab's saved session. Restoration, invalid-session cleanup and
+simultaneous-tab entry remain covered with mocks until the Lobby endpoint lands.
+The concurrent-tab test waits for both rendered Lobby screens as well as checking
+one Join request and one Guest, since router state may precede the React render.
+
+The shared T3 keycap-emoji issue described in F4 still applies to Guest nicknames.
+Complete F5 verification requires that coordinated correction, the real Lobby
+endpoint, PR approval/green CI, merge into `dev` and QA's related test run.
+
 ## Epic 1 mock API (F2)
 
 With `VITE_USE_MOCK=true`, MSW serves create, preview, join, lobby and leave REST
