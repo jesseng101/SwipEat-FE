@@ -11,7 +11,7 @@ import { getErrorMessage } from '../lib/errors';
 import { getSession, saveSession } from '../lib/session';
 import { mockRoomStore } from '../mocks/room-store';
 import { server } from '../mocks/server';
-import { routes } from '../routes';
+import { onboardingRoutes } from '../test/onboarding-routes';
 
 const locksDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
 beforeEach(() => {
@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 function renderJoin(path = '/join/AB12CD', strict = false) {
-  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  const router = createMemoryRouter(onboardingRoutes, { initialEntries: [path] });
   const element = <RouterProvider router={router} />;
   return { router, ...render(strict ? <StrictMode>{element}</StrictMode> : element) };
 }

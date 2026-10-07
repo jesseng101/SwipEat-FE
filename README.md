@@ -18,7 +18,7 @@ npm run dev                 # http://localhost:5173, reloads on save
 
 With `VITE_USE_MOCK=true` (the default in `.env.example`) room API calls are answered by mock data in the browser, so **the backend does not need to be running**. Place search calls the public Photon service and requires internet; presets work without that search service. The browser console shows `[MSW] Mocking enabled.` when mocks are on. Set `VITE_USE_MOCK=false` to call the real backend at `VITE_API_URL`.
 
-Home, Create Room and Join Room are implemented; Lobby remains a placeholder for F6:
+Home, Create Room, Join Room and Lobby/Leave are implemented:
 
 | Route             | Screen                               |
 | ----------------- | ------------------------------------ |
@@ -63,7 +63,7 @@ Submit creates the room once, saves the participant session and navigates to
 details appear under the matching field using safe messages. If session storage
 fails after creation, **Continue to room** retries storing that same session
 without creating another room. Keep the page open while allowing site storage.
-The Lobby destination is currently a placeholder for F6.
+The Lobby destination loads the saved participant's membership through F6.
 
 To check locally with `VITE_USE_MOCK=true`, open `/create` at 375px width:
 
@@ -128,9 +128,10 @@ automatically in the real database.
 6. Enter the generated code on Home, also in lowercase with outer spaces. The
    real preview endpoint should allow navigation to `/join/<ROOMCODE>`.
 
-The Lobby screen on this branch is a placeholder for F6. Successful navigation
-checks F4's create flow; displaying Host membership and real-time changes requires
-F6/F7. F2's Lobby/Leave integration also awaits the corresponding BE endpoints.
+Successful creation and navigation check F4's create flow. F6 displays Host
+membership when the Lobby REST endpoint is available; with BE commit `5323248`,
+the destination instead shows safe retry feedback because that endpoint is absent.
+Lobby/Leave integration awaits BE H2/H5; real-time updates belong to F7.
 
 Real integration was checked on 7 Oct 2026 against BE `dev` commit `5323248`
 using an isolated PostgreSQL database and a 375px browser with mocks disabled.
@@ -171,8 +172,8 @@ session are independent participants.
 A successful join saves the session and navigates to `/room/:roomCode`. If storage
 fails, **Continue to room** retries saving the returned session without another
 join. Leaving the page or changing the room cancels pending work and ignores late
-results. Lobby is still a placeholder; participant rendering/realtime belongs to
-F6/F7. Room API shapes and socket events are unchanged.
+results. F6 renders the participant list; real-time updates belong to F7.
+Room API shapes and socket events are unchanged.
 
 To check with mocks at 375px width (reset demo rooms first if needed):
 
@@ -235,6 +236,67 @@ The shared T3 keycap-emoji issue described in F4 still applies to Guest nickname
 Complete F5 verification requires that coordinated correction, the real Lobby
 endpoint, PR approval/green CI, merge into `dev` and QA's related test run.
 
+## Lobby and Leave (F6)
+
+`/room/:roomCode` loads `getLobby()` using the saved session and replaces the
+Zustand lobby snapshot. Missing/invalid sessions return to Join; a credential
+replaced by another tab is preserved. Closed/expired rooms show the reason and
+**Back to Home**, without automatic redirection. Other failures preserve the
+session and offer **Try again**. Changing rooms cancels pending requests and
+clears the previous room's store.
+
+The screen displays the room code, invite-link action, selected place, capacity,
+Host badge and **(you)** indicator. Members in grace period remain counted and
+appear greyed out with **Reconnecting…**. Copy buttons report success after the
+clipboard write succeeds; unsupported/blocked clipboard access offers a value
+to select and copy manually.
+
+Leave uses a native modal dialog with Cancel initially focused, keyboard focus
+contained inside, Escape to cancel and focus returned to the trigger. Guests
+confirm leaving. Hosts explicitly choose another **CONNECTED** participant;
+members in grace period are excluded. When no other participant is connected,
+Hosts see **Leaving will close the room for everyone** before confirming.
+
+Only one Leave request can run at a time. Success (including `INVALID_SESSION`)
+clears the departed session/store and returns Home. Recoverable errors preserve
+membership. A rejected Host choice reloads the participant list and requires a
+fresh explicit choice; failed reloads block Leave until **Refresh participants**
+succeeds. Server error text is never displayed.
+
+Check with `VITE_USE_MOCK=true` at a 375px viewport:
+
+1. Create a room using a preset. Expect one participant with Host and (you),
+   the selected place and a working invite-link copy action.
+2. Use the fixture-session example below for `FIVE00`. Expect 5/10 people,
+   including Vy marked **Reconnecting…**. Open Leave: only An, Bảo and Huy
+   are eligible successors, and confirmation stays disabled until selection.
+3. Cancel or press Escape: membership and the stored session remain. Select
+   An and confirm: return Home. Open `/join/FIVE00` with another nickname to
+   verify An now has the Host badge and the old Host nickname is available.
+4. As a Guest, confirm Leave and check that rejoining can reuse the nickname.
+5. As Host of a newly created room, confirm the close warning. Opening its old
+   link then shows **Room closed**.
+6. For the ten-person fixture, store the `FULL00` Host credential with participant
+   id `00000000-0000-4000-8000-000000000201` and token `mock-token-FULL00-1`.
+   Open `/room/FULL00`; the list shows 10/10 and remains usable without overflow.
+
+Automated tests cover 1/5/10 people, session replacement, error/retry behavior,
+copy fallback, Guest Leave, Host transfer/closure, changing successor eligibility,
+failed refresh, duplicate requests, late responses and StrictMode. F4/F5 tests
+stub their Lobby destination to check onboarding independently; F6 tests use the
+actual protected Lobby route and mock API.
+
+Checked in headless Edge on 7 Oct 2026 with mocks: 1/5/10-person lists at 375px,
+native clipboard write/read, modal keyboard navigation and Escape, successor
+rejection/reselection, Host transfer, Guest Leave and Host closure. A 255-character
+place label did not overflow, and the desktop column remained centered at 480px.
+
+BE `dev` commit `5323248` does not provide Lobby or Leave REST endpoints. F6
+therefore awaits real integration with H2/H5. Socket broadcasts, automatic tab
+exit, disconnect/reconnect timers and live membership updates are F7 work; mock
+pages currently load a snapshot. This step links to **AB#26** and still requires
+PR review, green CI, merge into `dev` and QA verification.
+
 ## Epic 1 mock API (F2)
 
 With `VITE_USE_MOCK=true`, MSW serves create, preview, join, lobby and leave REST
@@ -253,8 +315,8 @@ and the agreed API contract v0.2.
 | `NOTFND`  | Not found                                           | —                     |
 
 Fixture participant tokens follow `mock-token-<ROOMCODE>-<position>` (starting at
-1). These tokens are only for local mocks. To view the five-person Lobby once
-F6 is built, save the fixture session in the browser console and open `/room/FIVE00`:
+1). These tokens are only for local mocks. To view the five-person Lobby,
+save the fixture session in the browser console and open `/room/FIVE00`:
 
 ```js
 localStorage.setItem(

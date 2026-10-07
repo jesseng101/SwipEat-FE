@@ -9,8 +9,16 @@ const titles: Record<string, string> = {
   INVALID_ROOM_CODE: 'Invalid room code',
 };
 
-export function RoomErrorState({ code, onRetry }: { code: string; onRetry?: () => void }) {
-  const title = Object.hasOwn(titles, code) ? titles[code] : 'Unable to join room';
+export function RoomErrorState({
+  code,
+  onRetry,
+  fallbackTitle = 'Unable to join room',
+}: {
+  code: string;
+  onRetry?: () => void;
+  fallbackTitle?: string;
+}) {
+  const title = Object.hasOwn(titles, code) ? titles[code] : fallbackTitle;
   return (
     <section
       className="flex min-h-[calc(100dvh-6.5rem)] flex-col justify-center gap-6 py-8"

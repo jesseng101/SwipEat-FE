@@ -1,10 +1,22 @@
 import { render, screen } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { routes } from './routes';
+import { saveSession } from './lib/session';
+import { mockRoomStore } from './mocks/room-store';
+
+beforeEach(() => {
+  localStorage.clear();
+  mockRoomStore.reset();
+});
 
 function renderAt(path: string) {
+  if (path.startsWith('/room/'))
+    saveSession('AB12CD', {
+      participantId: '00000000-0000-4000-8000-000000000001',
+      participantToken: 'mock-token-AB12CD-1',
+    });
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   render(<RouterProvider router={router} />);
 }
