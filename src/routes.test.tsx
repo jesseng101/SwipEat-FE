@@ -11,7 +11,7 @@ function renderAt(path: string) {
 
 describe('Epic 1 routes', () => {
   it.each([
-    ['/', 'Home'],
+    ['/', 'SwipEat'],
     ['/create', 'Create room'],
     ['/join/ab12cd', 'Join room'],
     ['/room/AB12CD', 'Lobby'],
