@@ -18,7 +18,7 @@ npm run dev                 # http://localhost:5173, reloads on save
 
 With `VITE_USE_MOCK=true` (the default in `.env.example`) room API calls are answered by mock data in the browser, so **the backend does not need to be running**. Place search calls the public Photon service and requires internet; presets work without that search service. The browser console shows `[MSW] Mocking enabled.` when mocks are on. Set `VITE_USE_MOCK=false` to call the real backend at `VITE_API_URL`.
 
-Home and Create Room are implemented; Join and Lobby remain placeholders until their steps are built:
+Home, Create Room and Join Room are implemented; Lobby remains a placeholder for F6:
 
 | Route             | Screen                               |
 | ----------------- | ------------------------------------ |
@@ -39,7 +39,7 @@ To check it locally, enable mocks and open `/` at a 375px viewport. Enter `ab12c
 (also try pasting with outer spaces) to reach `/join/AB12CD`. Try `FULL00`, `CLOSED`,
 `EXPIRE` and `NOTFND` for inline errors; edit the code to clear the error and retry.
 An internal space, symbol or incorrect length keeps Join disabled. The destination
-Join page is still a placeholder; its complete flow belongs to F5.
+Join page checks an existing session or continues with nickname onboarding.
 
 ## Create Room screen (F4)
 
@@ -79,6 +79,52 @@ To check locally with `VITE_USE_MOCK=true`, open `/create` at 375px width:
 Automated tests cover nickname boundaries, coordinate parsing, search debounce,
 late responses, selection changes, safe field errors, duplicate submissions,
 page departure and storage recovery. No room API shapes or socket events change.
+
+## Join Room and error screens (F5)
+
+`/join/:roomCode` follows WF-03/WF-05. Codes are normalized by the shared schema;
+bad share-link codes show safe feedback without calling the API. A stored session
+is checked with `getLobby()` before any preview request: a valid participant goes
+straight to Lobby, even in a full room. `INVALID_SESSION` or `NOT_A_PARTICIPANT`
+clears the unusable room credential and continues with a preview. Temporary lookup
+failures keep the session and show a retry action instead of creating membership.
+
+New participants see the place label and current capacity, then enter a nickname.
+Validation uses the shared T3 schema; the BE rechecks nickname uniqueness, capacity
+and room status at submission. A taken nickname stays in the field for correction.
+Room not found, closed, expired or full switches to a message screen with **Back
+to Home**. Closed and expired rooms never redirect automatically.
+
+Submitting checks storage again in case another tab has joined. When Web Locks
+is available, session lookup, joining and storage run under a lock per room so
+simultaneous tabs share one participant. Without Web Locks, each page still blocks
+duplicate submissions and rechecks stored membership; simultaneous first joins
+across tabs cannot be serialized. Browser profiles/devices without the shared
+session are independent participants.
+
+A successful join saves the session and navigates to `/room/:roomCode`. If storage
+fails, **Continue to room** retries saving the returned session without another
+join. Leaving the page or changing the room cancels pending work and ignores late
+results. Lobby is still a placeholder; participant rendering/realtime belongs to
+F6/F7. Room API shapes and socket events are unchanged.
+
+To check with mocks at 375px width (reset demo rooms first if needed):
+
+1. Open `/join/ab12cd` without a stored session. Expect `AB12CD`, the place label
+   and `1/10 people`; Join stays disabled until the nickname is valid.
+2. Submit `Thy` (or `tHy`). Expect a nickname-taken message while the input stays.
+   Use a different valid nickname to enter Lobby.
+3. Open `/join/AB12CD` again in the same browser. Expect Lobby directly, with no
+   second participant. A separate browser profile starts nickname onboarding.
+4. Open `/join/NOTFND`, `/join/CLOSED`, `/join/EXPIRE` and `/join/FULL00` to check
+   the four error screens and their Home actions. The expired screen stays visible.
+5. On `/join/FIVE00`, `Vy` is already held by a participant in grace period.
+6. With no stored session for `AB12CD`, open its Join page in two tabs before
+   submitting. In a browser with Web Locks, submitting both shares one new session.
+
+Automated tests cover onboarding, session restoration, full-room reentry, safe
+errors, nickname boundaries, changing availability, duplicate submissions, late
+responses, React StrictMode, storage recovery and simultaneous tab submissions.
 
 ## Epic 1 mock API (F2)
 
