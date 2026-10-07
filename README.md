@@ -18,7 +18,7 @@ npm run dev                 # http://localhost:5173, reloads on save
 
 With `VITE_USE_MOCK=true` (the default in `.env.example`) every API call is answered by mock data in the browser, so **the backend does not need to be running**. The browser console shows `[MSW] Mocking enabled.` when mocks are on. Set `VITE_USE_MOCK=false` to call the real backend at `VITE_API_URL`.
 
-Routes available so far (screens are placeholders until each story is built):
+Home is implemented; Create, Join and Lobby remain placeholders until their steps are built:
 
 | Route             | Screen                               |
 | ----------------- | ------------------------------------ |
@@ -26,6 +26,20 @@ Routes available so far (screens are placeholders until each story is built):
 | `/create`         | Create room                          |
 | `/join/:roomCode` | Join room – share links land here    |
 | `/room/:roomCode` | Lobby                                |
+
+## Home screen (F3)
+
+The Home screen follows WF-01 using the shared Mango palette and mobile layout.
+Create room opens `/create`. The room-code form uppercases input, trims outer
+spaces and enables Join only when the shared validation accepts the code.
+It checks the room preview before navigating to `/join/:roomCode`; errors appear
+under the input. Pending requests disable Join and are cancelled when leaving Home.
+
+To check it locally, enable mocks and open `/` at a 375px viewport. Enter `ab12cd`
+(also try pasting with outer spaces) to reach `/join/AB12CD`. Try `FULL00`, `CLOSED`,
+`EXPIRE` and `NOTFND` for inline errors; edit the code to clear the error and retry.
+An internal space, symbol or incorrect length keeps Join disabled. The destination
+Join/Create pages are still placeholders; their complete flows belong to F4/F5.
 
 ## Epic 1 mock API (F2)
 
