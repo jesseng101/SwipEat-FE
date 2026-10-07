@@ -80,6 +80,72 @@ Automated tests cover nickname boundaries, coordinate parsing, search debounce,
 late responses, selection changes, safe field errors, duplicate submissions,
 page departure and storage recovery. No room API shapes or socket events change.
 
+### Check F4 with the real backend
+
+Use the BE `dev` branch and follow its README to install dependencies, configure
+the local database and apply the existing Prisma migrations. Use a development
+database: creating a room writes a room and Host participant to PostgreSQL.
+Do not reset an existing database to run these checks.
+
+Start BE in a separate PowerShell terminal:
+
+```powershell
+cd D:\QLDAPM\SwipEat-BE
+$env:FRONTEND_URL = 'http://localhost:5173'
+npm run dev
+```
+
+Start FE with mocks disabled in another terminal:
+
+```powershell
+cd D:\QLDAPM\SwipEat-FE
+$env:VITE_API_URL = 'http://localhost:4000'
+$env:VITE_USE_MOCK = 'false'
+npm run dev -- --host localhost --port 5173 --strictPort
+```
+
+These variables override `.env` for this terminal without editing it. Restart
+Vite after changing mock mode. If port 5173 is occupied, stop the other dev
+server or use another port and update BE `FRONTEND_URL` to match the exact
+browser origin. Use a fresh browser profile when checking real integration;
+it avoids existing mock credentials and service workers from earlier sessions.
+Sample codes such as `AB12CD` and `FULL00` belong to mocks and are not seeded
+automatically in the real database.
+
+1. Open `http://localhost:4000/api/v1/health` and expect `{ "status": "ok" }`.
+2. Open `http://localhost:5173/create` at a 375px viewport. Use a valid nickname,
+   select a preset and submit. In Network, confirm one `POST /api/v1/rooms`
+   returns `201`; the page navigates to `/room/<ROOMCODE>`.
+3. In Application > Local Storage, confirm the room's
+   `swipeat:session:<ROOMCODE>` entry has only `participantId` and
+   `participantToken`. Never paste the token into logs, screenshots or PRs.
+4. Inspect PostgreSQL with Adminer: the room has the selected coordinates and
+   label, status `ACTIVE`, capacity 10 and a 24-hour lifetime. It has one Host;
+   the database stores `session_token_hash`, not the raw token.
+5. Repeat with a selected Photon suggestion. Editing the search after selection
+   must disable Create until a new place is selected. Verify the selected point
+   is persisted, including longitude/latitude in the correct order.
+6. Enter the generated code on Home, also in lowercase with outer spaces. The
+   real preview endpoint should allow navigation to `/join/<ROOMCODE>`.
+
+The Lobby screen on this branch is a placeholder for F6. Successful navigation
+checks F4's create flow; displaying Host membership and real-time changes requires
+F6/F7. F2's Lobby/Leave integration also awaits the corresponding BE endpoints.
+
+Real integration was checked on 7 Oct 2026 against BE `dev` commit `5323248`
+using an isolated PostgreSQL database and a 375px browser with mocks disabled.
+Preset and Photon creation, persisted Host/reference point/24-hour expiry,
+token-hash matching, real validation-field feedback, duplicate-submit prevention,
+network retry, session-storage recovery without a second POST, and Home preview
+success/not-found checks passed. No FE API adaptation was needed.
+
+Known shared T3 validation issue: the documented FE/BE nickname regex still
+accepts keycap emoji such as `1\uFE0F\u20E3` (`1️⃣`). The real create endpoint
+returned `201` for this case, although BR-02 requires emoji rejection. The shared
+schemas, their tests and the documented regex need a coordinated T3 correction;
+this check does not establish complete emoji rejection or the sprint's Definition
+of Done. PR approval, CI, merge into `dev` and QA verification remain required.
+
 ## Join Room and error screens (F5)
 
 `/join/:roomCode` follows WF-03/WF-05. Codes are normalized by the shared schema;
