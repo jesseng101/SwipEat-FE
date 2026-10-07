@@ -16,9 +16,9 @@ cp .env.example .env        # PowerShell: Copy-Item .env.example .env
 npm run dev                 # http://localhost:5173, reloads on save
 ```
 
-With `VITE_USE_MOCK=true` (the default in `.env.example`) every API call is answered by mock data in the browser, so **the backend does not need to be running**. The browser console shows `[MSW] Mocking enabled.` when mocks are on. Set `VITE_USE_MOCK=false` to call the real backend at `VITE_API_URL`.
+With `VITE_USE_MOCK=true` (the default in `.env.example`) room API calls are answered by mock data in the browser, so **the backend does not need to be running**. Place search calls the public Photon service and requires internet; presets work without that search service. The browser console shows `[MSW] Mocking enabled.` when mocks are on. Set `VITE_USE_MOCK=false` to call the real backend at `VITE_API_URL`.
 
-Home is implemented; Create, Join and Lobby remain placeholders until their steps are built:
+Home and Create Room are implemented; Join and Lobby remain placeholders until their steps are built:
 
 | Route             | Screen                               |
 | ----------------- | ------------------------------------ |
@@ -39,7 +39,46 @@ To check it locally, enable mocks and open `/` at a 375px viewport. Enter `ab12c
 (also try pasting with outer spaces) to reach `/join/AB12CD`. Try `FULL00`, `CLOSED`,
 `EXPIRE` and `NOTFND` for inline errors; edit the code to clear the error and retry.
 An internal space, symbol or incorrect length keeps Join disabled. The destination
-Join/Create pages are still placeholders; their complete flows belong to F4/F5.
+Join page is still a placeholder; its complete flow belongs to F5.
+
+## Create Room screen (F4)
+
+`/create` follows WF-02 with the shared Mango palette. Nickname feedback uses
+the shared T3 schema, including normalization and the 2–20 character boundaries.
+Select a reference point from Photon suggestions or one of five fixed presets;
+typed search text alone cannot create a room. Editing the search clears the previous
+selection immediately. Search waits 300 ms after typing, cancels superseded requests,
+ignores late results and times out after 10 seconds. Suggestions are buttons that
+can be reached with Tab and selected with Enter/Space.
+
+Photon returns GeoJSON coordinates as `[longitude, latitude]`; the client converts
+them to `{ lat, lng, label }` and accepts only usable points. See the
+[Photon API documentation](https://github.com/komoot/photon/blob/master/docs/api-v1.md).
+Preset coordinates were checked through Photon/OpenStreetMap on 7 Oct 2026;
+`src/data/preset-places.ts` links each mapped source. They represent the mapped
+campus/place, rather than a specific entrance.
+
+Submit creates the room once, saves the participant session and navigates to
+`/room/:roomCode`. Fields are disabled during creation, and server validation
+details appear under the matching field using safe messages. If session storage
+fails after creation, **Continue to room** retries storing that same session
+without creating another room. Keep the page open while allowing site storage.
+The Lobby destination is currently a placeholder for F6.
+
+To check locally with `VITE_USE_MOCK=true`, open `/create` at 375px width:
+
+1. Try a 1-character nickname, 21 characters and an emoji; each shows feedback
+   and keeps Create disabled. A valid Vietnamese nickname is accepted.
+2. Select any preset, then create. The URL changes to `/room/<code>`; the
+   corresponding `swipeat:session:<ROOMCODE>` entry contains the session.
+3. Return to `/create`, search for `Bach khoa`, select a suggestion and create.
+4. Before creating, edit the selected place text: the selection disappears and
+   Create is disabled until another result or preset is chosen.
+5. If place search fails or finds nothing, choose a preset to continue.
+
+Automated tests cover nickname boundaries, coordinate parsing, search debounce,
+late responses, selection changes, safe field errors, duplicate submissions,
+page departure and storage recovery. No room API shapes or socket events change.
 
 ## Epic 1 mock API (F2)
 
@@ -167,6 +206,7 @@ src/
   components/     Shared UI (AppLayout = centered 480px mobile column)
   pages/          One component per route
   api/            REST client and types from the API contract
+  data/           Fixed reference places with mapped coordinate sources
   mocks/          Mock API handlers (browser worker + test server share them)
   stores/         Zustand stores
   lib/            Validation, session storage, socket client, error messages
