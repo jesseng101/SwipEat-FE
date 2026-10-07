@@ -33,8 +33,7 @@ With `VITE_USE_MOCK=true`, MSW serves create, preview, join, lobby and leave RES
 requests. Responses follow the Epic 1 DTOs; nickname and request validation use
 the same T3 schemas as the BE. Preview uses `GET /api/v1/rooms/:roomCode` and
 invite links use `/join/:roomCode`, following the task breakdown, BA decisions
-and current BE implementation. The BE contract file still labels itself v0.1;
-its older preview/share-link paths must be updated by the contract owner.
+and the agreed API contract v0.2.
 
 | Room code | Scenario                                            | Fixture host token    |
 | --------- | --------------------------------------------------- | --------------------- |
@@ -88,28 +87,30 @@ Supported codes: `VALIDATION_ERROR`, `INVALID_ROOM_CODE`, `INVALID_SESSION`,
 are ignored. Alternatively, tests can use `server.use(...)` to override one response.
 The API client does not send this header in normal application requests.
 
-Mock REST state is saved separately under `swipeat:mock:rooms:v1` in localStorage.
-Refreshing preserves created rooms, joined sessions, host transfers and Leave;
-the next REST request also reads changes from other tabs on the same FE origin.
-Browsers with Web Locks serialize mock requests across tabs, including concurrent
-joins. Without Web Locks, requests are serialized within each tab; concurrent
-mutations from different tabs should be tested against the real BE. If storage
-is blocked at initialization, mocks fall back to memory and cannot survive reloads.
-Cross-device synchronization, socket events and grace timers require the real BE
-and F7 integration. MSW only simulates REST here.
+Mock REST state is saved under `swipeat:mock:rooms:v1`. Reloads preserve sessions,
+membership, host transfers and Leave. On the first request after reopening the
+page, expired active sample fixtures get a fresh 24-hour deadline without resetting
+their members. This demo-only renewal keeps `AB12CD`, `FIVE00` and `FULL00` usable
+on later days; rooms created through the API keep their original 24-hour expiry.
+Closed rooms stay closed and `EXPIRE` stays expired. During an open page, expiry
+still works normally; it is not renewed on every request.
 
-To reset just the mock rooms, remove their key and reload (existing mock sessions
-then become invalid):
+Web Locks serialize mock mutations across tabs; without them, serialization is
+per tab. Blocked storage falls back to memory. Cross-device events and grace timers
+require real BE/F7 integration.
+
+To reset the mock rooms, remove their key and reload. Created/joined sessions
+become invalid; default fixture rooms and tokens are restored:
 
 ```js
 localStorage.removeItem('swipeat:mock:rooms:v1');
 location.reload();
 ```
 
-The room API validates successful JSON with Zod before returning it to screens.
-Missing or invalid DTO fields produce `ApiError` with code `INVALID_RESPONSE`,
-which uses the safe error mapper. This check also applies to the real BE when
-`VITE_USE_MOCK=false`; it does not change the request/response contract.
+The room API checks response types, required fields, enums, UUIDs and timestamps
+with Zod. Invalid DTO structure produces `INVALID_RESPONSE`; nickname, capacity
+and consistency rules remain the BE's responsibility. This also applies with
+`VITE_USE_MOCK=false` and does not change the request/response contract.
 Room API helpers normalize and check the room code before building its URL;
 invalid codes reject with `INVALID_ROOM_CODE` without sending a request. The BE
 still validates incoming requests and remains authoritative for room availability,

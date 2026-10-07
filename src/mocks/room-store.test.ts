@@ -6,12 +6,120 @@ const body = { nickname: 'Host', referencePoint: { lat: 10.7725, lng: 106.658, l
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
 
 describe('mock room persistence', () => {
+  it('persists fixture renewal after a failed first request and does not extend it on every request', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    new MockRoomStore(localStorage);
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    const reloaded = new MockRoomStore(localStorage);
+    await expect(reloaded.run(() => reloaded.preview('FULL00'))).rejects.toMatchObject({
+      code: 'ROOM_FULL',
+    });
+    const snapshot = JSON.parse(localStorage.getItem(MOCK_ROOMS_STORAGE_KEY)!);
+    const fullRoom = snapshot.rooms.find(
+      (room: { dto: { roomCode: string } }) => room.dto.roomCode === 'FULL00',
+    );
+    expect(Date.parse(fullRoom.dto.expiresAt)).toBeGreaterThan(Date.now());
+
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    await expect(reloaded.run(() => reloaded.preview('FULL00'))).rejects.toMatchObject({
+      code: 'ROOM_EXPIRED',
+    });
+    const reopened = new MockRoomStore(localStorage);
+    await expect(reopened.run(() => reopened.preview('FULL00'))).rejects.toMatchObject({
+      code: 'ROOM_FULL',
+    });
+  });
+
+  it('keeps active sample fixtures usable on the next day while retaining full/closed/expired scenarios', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const original = new MockRoomStore(localStorage);
+    await original.run(() => original.preview('AB12CD'));
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    const reloaded = new MockRoomStore(localStorage);
+
+    for (const [code, count] of [
+      ['AB12CD', 1],
+      ['FIVE00', 5],
+      ['FULL00', 10],
+    ] as const) {
+      const lobby = await reloaded.run(() => reloaded.lobby(code, `mock-token-${code}-1`));
+      expect(lobby.room.participantCount).toBe(count);
+      expect(Date.parse(lobby.room.expiresAt)).toBeGreaterThan(Date.now());
+    }
+    await expect(reloaded.run(() => reloaded.preview('AB12CD'))).resolves.toMatchObject({
+      participantCount: 1,
+    });
+    await expect(reloaded.run(() => reloaded.preview('FULL00'))).rejects.toMatchObject({
+      code: 'ROOM_FULL',
+    });
+    await expect(reloaded.run(() => reloaded.preview('CLOSED'))).rejects.toMatchObject({
+      code: 'ROOM_CLOSED',
+    });
+    await expect(reloaded.run(() => reloaded.preview('EXPIRE'))).rejects.toMatchObject({
+      code: 'ROOM_EXPIRED',
+    });
+  });
+
+  it('renews only expired sample deadlines without losing joined sessions, Leave or host transfers', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const store = new MockRoomStore(localStorage);
+    const guest = await store.run(() => store.join('AB12CD', { nickname: 'New guest' }));
+    const original = await store.run(() => store.lobby('FIVE00', 'mock-token-FIVE00-1'));
+    await store.run(() => store.leave('FIVE00', 'mock-token-FIVE00-3', {}));
+    await store.run(() =>
+      store.leave('FIVE00', 'mock-token-FIVE00-1', {
+        newHostParticipantId: original.participants[1]!.participantId,
+      }),
+    );
+    const before = await store.run(() => store.lobby('FIVE00', 'mock-token-FIVE00-2'));
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    const reloaded = new MockRoomStore(localStorage);
+
+    expect(
+      (await reloaded.run(() => reloaded.lobby('AB12CD', guest.participantToken))).participants,
+    ).toContainEqual(guest.participant);
+    const after = await reloaded.run(() => reloaded.lobby('FIVE00', 'mock-token-FIVE00-2'));
+    expect(after.participants).toEqual(before.participants);
+    expect(after.room.createdAt).toBe(before.room.createdAt);
+    expect(Date.parse(after.room.expiresAt)).toBeGreaterThan(Date.now());
+    for (const token of ['mock-token-FIVE00-1', 'mock-token-FIVE00-3']) {
+      await expect(reloaded.run(() => reloaded.lobby('FIVE00', token))).rejects.toMatchObject({
+        code: 'INVALID_SESSION',
+      });
+    }
+    const anotherTab = new MockRoomStore(localStorage);
+    expect(
+      (await anotherTab.run(() => anotherTab.lobby('FIVE00', 'mock-token-FIVE00-2'))).room
+        .expiresAt,
+    ).toBe(after.room.expiresAt);
+  });
+
+  it('does not renew user-created rooms or reopen sample rooms closed by Leave', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const store = new MockRoomStore(localStorage);
+    const host = await store.run(() => store.create(body));
+    await store.run(() => store.leave('AB12CD', 'mock-token-AB12CD-1', {}));
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    const reloaded = new MockRoomStore(localStorage);
+
+    await expect(reloaded.run(() => reloaded.preview(host.room.roomCode))).rejects.toMatchObject({
+      code: 'ROOM_EXPIRED',
+    });
+    await expect(reloaded.run(() => reloaded.preview('AB12CD'))).rejects.toMatchObject({
+      code: 'ROOM_CLOSED',
+    });
+    await expect(
+      reloaded.run(() => reloaded.lobby('AB12CD', 'mock-token-AB12CD-1')),
+    ).rejects.toMatchObject({ code: 'INVALID_SESSION' });
+  });
+
   it('restores created rooms and joined sessions after reloading the store', async () => {
     const store = new MockRoomStore(localStorage);
     const host = await store.run(() => store.create(body));
@@ -131,7 +239,7 @@ describe('mock room persistence', () => {
   it('rolls back a mutation if storage becomes full instead of returning a lost session', async () => {
     const store = new MockRoomStore(localStorage);
     const saved = localStorage.getItem(MOCK_ROOMS_STORAGE_KEY);
-    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new DOMException('Quota exceeded', 'QuotaExceededError');
     });
 
@@ -144,7 +252,7 @@ describe('mock room persistence', () => {
   });
 
   it('can use memory when the browser blocks storage at initialization', async () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new DOMException('Access denied', 'SecurityError');
     });
     const store = new MockRoomStore(localStorage);
@@ -164,7 +272,7 @@ describe('mock room persistence', () => {
   it('does not silently mutate stale memory when storage reads fail after initialization', async () => {
     const store = new MockRoomStore(localStorage);
     const saved = localStorage.getItem(MOCK_ROOMS_STORAGE_KEY);
-    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    const spy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
       throw new DOMException('Access denied', 'SecurityError');
     });
     await expect(store.run(() => store.join('AB12CD', { nickname: 'An' }))).rejects.toMatchObject({

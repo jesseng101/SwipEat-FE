@@ -1,11 +1,5 @@
 import { z } from 'zod';
 
-import {
-  MAX_PARTICIPANTS,
-  nicknameSchema,
-  ROOM_CODE_PATTERN,
-  REFERENCE_LABEL_MAX_LENGTH,
-} from '../lib/validation';
 import type {
   LobbyStateDto,
   ParticipantDto,
@@ -14,43 +8,31 @@ import type {
   SessionDto,
 } from './types';
 
-// Response schemas check server data without rewriting names, room codes or labels.
+// Validate the transport shape; the BE owns nickname, capacity and membership rules.
 const referencePointDtoSchema = z.object({
-  lat: z.number().min(-90).max(90),
-  lng: z.number().min(-180).max(180),
-  label: z
-    .string()
-    .min(1)
-    .max(REFERENCE_LABEL_MAX_LENGTH)
-    .refine((value) => value === value.trim()),
+  lat: z.number(),
+  lng: z.number(),
+  label: z.string(),
 });
 
 const previewFields = {
-  roomCode: z.string().regex(ROOM_CODE_PATTERN),
+  roomCode: z.string(),
   referencePoint: referencePointDtoSchema,
-  participantCount: z.number().int().min(0).max(MAX_PARTICIPANTS),
-  maxParticipants: z.number().int().min(1).max(MAX_PARTICIPANTS),
+  participantCount: z.number(),
+  maxParticipants: z.number(),
   expiresAt: z.iso.datetime(),
 };
 
-export const roomDtoSchema = z
-  .object({
-    ...previewFields,
-    shareUrl: z.url({ protocol: /^https?$/ }),
-    status: z.enum(['ACTIVE', 'EXPIRED', 'CLOSED']),
-    createdAt: z.iso.datetime(),
-  })
-  .refine((room) => room.participantCount <= room.maxParticipants)
-  .refine(
-    (room) => Date.parse(room.createdAt) < Date.parse(room.expiresAt),
-  ) satisfies z.ZodType<RoomDto>;
+export const roomDtoSchema = z.object({
+  ...previewFields,
+  shareUrl: z.url({ protocol: /^https?$/ }),
+  status: z.enum(['ACTIVE', 'EXPIRED', 'CLOSED']),
+  createdAt: z.iso.datetime(),
+}) satisfies z.ZodType<RoomDto>;
 
 export const participantDtoSchema = z.object({
   participantId: z.uuid(),
-  nickname: z.string().refine((value) => {
-    const parsed = nicknameSchema.safeParse(value);
-    return parsed.success && parsed.data === value;
-  }),
+  nickname: z.string(),
   role: z.enum(['HOST', 'GUEST']),
   connectionStatus: z.enum(['CONNECTED', 'GRACE_PERIOD']),
   joinedAt: z.iso.datetime(),
@@ -69,31 +51,24 @@ export const sessionDtoSchema = z.object({
 }) satisfies z.ZodType<SessionDto>;
 
 export const roomPreviewResponseSchema = z.object({
-  room: z.object(previewFields).refine((room) => room.participantCount <= room.maxParticipants),
+  room: z.object(previewFields),
 }) satisfies z.ZodType<RoomPreviewResponse>;
 
-export const lobbyStateDtoSchema = z
-  .object({
-    room: roomDtoSchema,
-    participants: z.array(participantDtoSchema).max(MAX_PARTICIPANTS),
-    lastEvent: z.object({
-      type: z.enum([
-        'SNAPSHOT',
-        'PARTICIPANT_JOINED',
-        'PARTICIPANT_LEFT',
-        'PARTICIPANT_TIMED_OUT',
-        'PARTICIPANT_DISCONNECTED',
-        'PARTICIPANT_RECONNECTED',
-        'HOST_CHANGED',
-      ]),
-      participantId: z.uuid().optional(),
-      nickname: z.string().optional(),
-      newHostParticipantId: z.uuid().optional(),
-    }),
-  })
-  .refine((state) => state.room.participantCount === state.participants.length)
-  .refine(
-    (state) =>
-      new Set(state.participants.map((participant) => participant.participantId)).size ===
-      state.participants.length,
-  ) satisfies z.ZodType<LobbyStateDto>;
+export const lobbyStateDtoSchema = z.object({
+  room: roomDtoSchema,
+  participants: z.array(participantDtoSchema),
+  lastEvent: z.object({
+    type: z.enum([
+      'SNAPSHOT',
+      'PARTICIPANT_JOINED',
+      'PARTICIPANT_LEFT',
+      'PARTICIPANT_TIMED_OUT',
+      'PARTICIPANT_DISCONNECTED',
+      'PARTICIPANT_RECONNECTED',
+      'HOST_CHANGED',
+    ]),
+    participantId: z.uuid().optional(),
+    nickname: z.string().optional(),
+    newHostParticipantId: z.uuid().optional(),
+  }),
+}) satisfies z.ZodType<LobbyStateDto>;

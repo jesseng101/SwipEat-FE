@@ -99,7 +99,7 @@ describe('room session storage', () => {
   });
 
   it('reports write failures instead of pretending the session was saved', () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new DOMException('Quota exceeded', 'QuotaExceededError');
     });
 
@@ -108,7 +108,7 @@ describe('room session storage', () => {
   });
 
   it('returns null if storage reads are blocked', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
       throw new DOMException('Access denied', 'SecurityError');
     });
 
@@ -116,7 +116,7 @@ describe('room session storage', () => {
   });
 
   it('returns false if clearing storage is blocked', () => {
-    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+    vi.spyOn(localStorage, 'removeItem').mockImplementation(() => {
       throw new DOMException('Access denied', 'SecurityError');
     });
 
@@ -125,7 +125,7 @@ describe('room session storage', () => {
 
   it('still returns null for corrupt data when cleanup fails', () => {
     localStorage.setItem(key, 'broken-json');
-    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+    vi.spyOn(localStorage, 'removeItem').mockImplementation(() => {
       throw new DOMException('Access denied', 'SecurityError');
     });
 

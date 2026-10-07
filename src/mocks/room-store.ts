@@ -54,16 +54,39 @@ export class MockApiError extends Error {
     readonly code: string,
     readonly status: number,
     readonly details?: ErrorDetail[],
+    message = Object.hasOwn(mockErrorMessages, code)
+      ? mockErrorMessages[code]!
+      : mockErrorMessages.INTERNAL_ERROR!,
   ) {
-    super('The mock request could not be completed.');
+    super(message);
     this.name = 'MockApiError';
   }
 }
+
+// Match BE common/errors.ts; UI still selects its own safe copy by error code.
+const mockErrorMessages: Record<string, string> = {
+  VALIDATION_ERROR: 'Some fields are invalid.',
+  INVALID_ROOM_CODE: 'Room code must be 6 letters or digits.',
+  INVALID_SESSION: 'Your session is no longer valid. Please join again.',
+  NOT_A_PARTICIPANT: 'You are not a participant of this room.',
+  NOT_FOUND: 'The requested resource does not exist.',
+  ROOM_NOT_FOUND: 'No room was found with this code.',
+  ROOM_FULL: 'This room is already full.',
+  NICKNAME_TAKEN: 'This nickname is already used in the room. Please choose another one.',
+  ROOM_CLOSED: 'This room has been closed.',
+  ROOM_EXPIRED: 'This room has expired. Please create a new room to continue.',
+  NEW_HOST_REQUIRED: 'Choose a new host before leaving the room.',
+  INVALID_NEW_HOST: 'The new host must be a connected member of this room.',
+  RATE_LIMITED: 'Too many requests. Please try again later.',
+  INTERNAL_ERROR: 'Something went wrong. Please try again.',
+  ROOM_CODE_UNAVAILABLE: 'Could not create a room right now. Please try again.',
+};
 
 /** Persist mock REST state across reloads; Web Locks serialize requests across same-origin tabs. */
 export class MockRoomStore {
   private rooms = new Map<string, MockRoom>();
   private pending: Promise<void> = Promise.resolve();
+  private fixtureDatesChecked = false;
 
   constructor(private storage: Storage | null = browserStorage()) {
     try {
@@ -78,6 +101,7 @@ export class MockRoomStore {
   reset(): void {
     this.rooms = new Map(createMockFixtures().map((room) => [room.dto.roomCode, room]));
     this.persist();
+    this.fixtureDatesChecked = true;
   }
 
   private snapshot(): string {
@@ -129,10 +153,37 @@ export class MockRoomStore {
     }
   }
 
+  private renewExpiredFixtures(): void {
+    if (this.fixtureDatesChecked) return;
+    const now = Date.now();
+    const changed: Array<[MockRoom, string]> = [];
+    for (const fixture of createMockFixtures(now)) {
+      const room = this.rooms.get(fixture.dto.roomCode);
+      if (
+        fixture.dto.status === 'ACTIVE' &&
+        room?.dto.status === 'ACTIVE' &&
+        Date.parse(room.dto.expiresAt) <= now
+      ) {
+        changed.push([room, room.dto.expiresAt]);
+        room.dto.expiresAt = new Date(now + ROOM_TTL_HOURS * 3_600_000).toISOString();
+      }
+    }
+    try {
+      // Persist maintenance even if the requested action then returns ROOM_FULL.
+      if (changed.length > 0) this.persist();
+      this.fixtureDatesChecked = true;
+    } catch (error) {
+      for (const [room, expiresAt] of changed) room.dto.expiresAt = expiresAt;
+      throw error;
+    }
+  }
+
   /** Handlers must run through this method so reads, mutations and persistence stay consistent. */
   run<T>(action: () => T | Promise<T>): Promise<T> {
     const work = async (): Promise<T> => {
       this.restore();
+      // Run once after page load, under the request lock. User-created rooms still expire.
+      this.renewExpiredFixtures();
       const before = this.snapshot();
       try {
         const result = await action();

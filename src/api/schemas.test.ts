@@ -39,14 +39,11 @@ describe('response DTO schemas', () => {
 
   it.each([
     { participantCount: '1' },
-    { participantCount: 11 },
-    { participantCount: -1 },
-    { participantCount: 2, maxParticipants: 1 },
-    { roomCode: 'ab12cd' },
+    { maxParticipants: '10' },
+    { roomCode: 123 },
     { expiresAt: 'not-a-date' },
-    { expiresAt: fixture.dto.createdAt },
     { shareUrl: 'javascript:alert(1)' },
-    { referencePoint: { lat: 200, lng: 106, label: 'HCMUT' } },
+    { referencePoint: { lat: '10', lng: 106, label: 'HCMUT' } },
   ])('rejects malformed room fields: %j', (fields) => {
     expect(roomDtoSchema.safeParse({ ...fixture.dto, ...fields }).success).toBe(false);
   });
@@ -55,7 +52,7 @@ describe('response DTO schemas', () => {
     { role: 'OWNER' },
     { connectionStatus: 'OFFLINE' },
     { participantId: 'bad-id' },
-    { nickname: '  Thy  ' },
+    { nickname: 123 },
     { joinedAt: 'yesterday' },
   ])('rejects malformed participant fields: %j', (fields) => {
     expect(
@@ -76,15 +73,41 @@ describe('response DTO schemas', () => {
     }
   });
 
-  it('rejects duplicate participant IDs and mismatched lobby counts', () => {
-    expect(lobbyStateDtoSchema.safeParse({ ...lobby, participants: [] }).success).toBe(false);
+  it('does not reject a lobby when the count and list come from different reads', () => {
+    const payload = { ...lobby, room: { ...lobby.room, participantCount: 2 } };
+    expect(lobbyStateDtoSchema.parse(payload)).toEqual(payload);
+  });
+
+  it('leaves nickname and capacity rules to the BE without rewriting its data', () => {
+    const participants = Array.from({ length: 12 }, (_, index) => ({
+      ...session.participant,
+      participantId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+      nickname: index === 0 ? '  Thy  ' : 'A longer nickname from a future BE rule',
+    }));
+    const payload = {
+      ...lobby,
+      room: { ...lobby.room, maxParticipants: 20, participantCount: 12 },
+      participants,
+    };
+    expect(lobbyStateDtoSchema.parse(payload)).toEqual(payload);
+  });
+
+  it('leaves cross-field consistency to the BE', () => {
     expect(
       lobbyStateDtoSchema.safeParse({
         ...lobby,
         room: { ...lobby.room, participantCount: 2 },
         participants: [session.participant, session.participant],
       }).success,
-    ).toBe(false);
+    ).toBe(true);
+    expect(
+      roomDtoSchema.safeParse({
+        ...fixture.dto,
+        participantCount: 2,
+        maxParticipants: 1,
+        expiresAt: fixture.dto.createdAt,
+      }).success,
+    ).toBe(true);
   });
 
   it('strips unexpected token/hash fields from public DTOs', () => {

@@ -102,8 +102,31 @@ describe('mock API', () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      error: { code: 'VALIDATION_ERROR', message: 'The mock request could not be completed.' },
+      error: { code: 'VALIDATION_ERROR', message: 'The request body is not valid JSON.' },
     });
+  });
+
+  it('rejects bodies larger than 10 KB with the BE status and safe message', async () => {
+    const response = await fetch(`${env.apiUrl}/api/v1/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, extra: 'a'.repeat(10 * 1024) }),
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({
+      error: { code: 'VALIDATION_ERROR', message: 'The request body is too large.' },
+    });
+  });
+
+  it.each([
+    ['ROOM_FULL', 'This room is already full.'],
+    ['INVALID_SESSION', 'Your session is no longer valid. Please join again.'],
+    ['INTERNAL_ERROR', 'Something went wrong. Please try again.'],
+  ])('matches the BE message for %s', async (code, message) => {
+    const response = await fetch(`${env.apiUrl}/api/v1/rooms/AB12CD`, {
+      headers: { 'x-swipeat-mock-error': code },
+    });
+    expect(await response.json()).toMatchObject({ error: { code, message } });
   });
 
   it('rejects malformed room codes on raw HTTP requests as well as through the API layer', async () => {

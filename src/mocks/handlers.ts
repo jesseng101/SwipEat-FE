@@ -32,11 +32,19 @@ const forcedErrors: Record<string, number> = {
 
 async function readBody(request: Request): Promise<unknown> {
   const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > 10 * 1024) {
+    throw new MockApiError('VALIDATION_ERROR', 413, undefined, 'The request body is too large.');
+  }
   if (!text.trim()) return undefined;
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    throw new MockApiError('VALIDATION_ERROR', 400);
+    throw new MockApiError(
+      'VALIDATION_ERROR',
+      400,
+      undefined,
+      'The request body is not valid JSON.',
+    );
   }
 }
 
@@ -62,7 +70,12 @@ async function respond(
               : forced === 'INVALID_NEW_HOST'
                 ? [{ field: 'newHostParticipantId', rule: 'connected_member' }]
                 : undefined;
-      throw new MockApiError(forced, forcedErrors[forced]!, details);
+      throw new MockApiError(
+        forced,
+        forcedErrors[forced]!,
+        details,
+        forced === 'VALIDATION_ERROR' ? 'Nickname must be at least 2 characters.' : undefined,
+      );
     }
     return await mockRoomStore.run(action);
   } catch (error) {
@@ -87,7 +100,13 @@ async function respond(
             : issue.code,
       }));
       return HttpResponse.json(
-        { error: { code: 'VALIDATION_ERROR', message: 'Some fields are invalid.', details } },
+        {
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: error.issues[0]?.message ?? 'Some fields are invalid.',
+            details,
+          },
+        },
         { status: 400 },
       );
     }

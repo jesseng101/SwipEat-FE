@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
-// Copied from BE T3 constants and room.validation.ts; keep both repos in sync.
+// Copy of SwipEat-BE constants.ts + room.validation.ts; change both repos together.
 
 /**
  * Epic 1 domain constants (API contract §2, with the BA decisions of 29 Sep 2026).
- * The FE keeps an identical copy in src/lib/validation.ts – change both together.
+ * Source: SwipEat-BE/src/config/constants.ts. Keep both repos in sync.
  */
 
 /** Room code: 6 characters, uppercase A–Z and 0–9 (BR-04). */
@@ -40,7 +40,7 @@ export const PARTICIPANT_TOKEN_BYTES = 32;
 
 /**
  * Validation rules shared by BE (authoritative) and FE (instant feedback).
- * The FE keeps an identical copy in src/lib/validation.ts – change both together.
+ * Source: SwipEat-BE/src/modules/room/room.validation.ts. Keep both repos in sync.
  *
  * Every custom issue carries `params.rule` so callers can map it to
  * `details[].rule` in the error response and FE can pick a message per rule.
