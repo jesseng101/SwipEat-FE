@@ -1,10 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { routes } from './routes';
 import { saveSession } from './lib/session';
 import { mockRoomStore } from './mocks/room-store';
+
+vi.mock('./lib/lobby-realtime', () => ({ watchLobby: vi.fn(() => () => {}) }));
 
 beforeEach(() => {
   localStorage.clear();
