@@ -59,7 +59,7 @@ export interface LobbyStateDto {
     type: LobbyEventType;
     participantId?: string;
     nickname?: string;
-    // Defined by Epic 1 task H5; the v0.1 contract and BE stub need updating.
+    // Present on HOST_CHANGED events, as defined in contract v0.2.
     newHostParticipantId?: string;
   };
 }

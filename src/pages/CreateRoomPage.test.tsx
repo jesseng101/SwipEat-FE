@@ -11,7 +11,7 @@ import { getErrorMessage } from '../lib/errors';
 import { getSession } from '../lib/session';
 import { mockRoomStore } from '../mocks/room-store';
 import { server } from '../mocks/server';
-import { routes } from '../routes';
+import { onboardingRoutes } from '../test/onboarding-routes';
 
 beforeEach(() => {
   localStorage.clear();
@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 function renderCreate() {
-  const router = createMemoryRouter(routes, { initialEntries: ['/create'] });
+  const router = createMemoryRouter(onboardingRoutes, { initialEntries: ['/create'] });
   return { router, ...render(<RouterProvider router={router} />) };
 }
 function nickname(value = 'Bảo') {
