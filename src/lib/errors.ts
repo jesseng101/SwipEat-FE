@@ -1,0 +1,73 @@
+import type { ErrorDetail } from '../api/types';
+import { NICKNAME_MAX_LENGTH, NICKNAME_MIN_LENGTH } from './validation';
+
+const fallbackMessage = 'Something went wrong. Please try again.';
+
+// Match the English wireframes. Never use the server's message as a UI fallback.
+const errorMessages = {
+  VALIDATION_ERROR: 'Please check the highlighted fields and try again.',
+  INVALID_ROOM_CODE: 'Enter a 6-character room code using letters A–Z and numbers 0–9.',
+  INVALID_SESSION: 'Your room session has ended. Please join again.',
+  NOT_A_PARTICIPANT: 'Please join this room to continue.',
+  NOT_FOUND: 'The requested page or action could not be found.',
+  ROOM_NOT_FOUND: 'The room could not be found. Please check the code or invite link.',
+  ROOM_FULL: 'This room has reached its participant limit.',
+  NICKNAME_TAKEN: 'This nickname is already in use. Please choose another one.',
+  ROOM_CLOSED: 'This room has been closed.',
+  ROOM_EXPIRED: 'This room has expired. Please create a new room to continue.',
+  NEW_HOST_REQUIRED: 'Choose a new host before leaving the room.',
+  INVALID_NEW_HOST: 'Choose a participant who is still connected to this room.',
+  RATE_LIMITED: 'Too many attempts. Please wait a moment and try again.',
+  INTERNAL_ERROR: fallbackMessage,
+  ROOM_CODE_UNAVAILABLE: 'Could not create a room right now. Please try again.',
+  NETWORK_ERROR: 'Could not connect. Please check your internet connection and try again.',
+  HTTP_ERROR: 'Could not complete the request. Please try again.',
+  INVALID_RESPONSE: 'Could not load the room information. Please try again.',
+  SESSION_STORAGE_UNAVAILABLE:
+    'Your browser could not save your room session. Please allow site storage and try again.',
+};
+
+/** Supports server codes and local client/storage codes; unknown values get a safe fallback. */
+export function getErrorMessage(code: unknown): string {
+  if (typeof code !== 'string' || !Object.hasOwn(errorMessages, code)) return fallbackMessage;
+  return errorMessages[code as keyof typeof errorMessages];
+}
+
+/** Map details[].field/rule to inline feedback without displaying server text. */
+export function getValidationMessage({ field, rule }: ErrorDetail): string {
+  if (field === 'nickname') {
+    switch (rule) {
+      case 'required':
+      case 'invalid_type':
+        return 'Enter a nickname.';
+      case 'min_length':
+        return `Nickname must contain at least ${NICKNAME_MIN_LENGTH} characters.`;
+      case 'max_length':
+        return `Nickname must contain at most ${NICKNAME_MAX_LENGTH} characters.`;
+      case 'charset':
+        return 'Use letters, numbers and spaces only.';
+      case 'unique':
+        return getErrorMessage('NICKNAME_TAKEN');
+      default:
+        return 'Enter a valid nickname.';
+    }
+  }
+
+  if (field === 'roomCode') return getErrorMessage('INVALID_ROOM_CODE');
+
+  if (
+    field === 'referencePoint' ||
+    field === 'referencePoint.lat' ||
+    field === 'referencePoint.lng' ||
+    field === 'referencePoint.label'
+  ) {
+    // Users select a place instead of entering coordinates directly.
+    return 'Please select a valid place from the suggestions or preset list.';
+  }
+
+  if (field === 'newHostParticipantId') {
+    return getErrorMessage(rule === 'required' ? 'NEW_HOST_REQUIRED' : 'INVALID_NEW_HOST');
+  }
+
+  return 'Please check this value and try again.';
+}
