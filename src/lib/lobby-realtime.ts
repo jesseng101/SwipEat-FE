@@ -135,18 +135,31 @@ export function watchLobby(options: Options): () => void {
       if (current()) socket.connect();
     }, 2_000);
   }
-  async function restFallback(stamp: number, cycle: number) {
+  /** `syncCode` is reported only if REST cannot recover, so one failure shows one notice. */
+  async function restFallback(stamp: number, cycle: number, syncCode: string) {
     const controller = new AbortController();
     fallback = controller;
-    const timer = setTimeout(() => controller.abort(), 10_000);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 10_000);
     fallbackTimer = timer;
     try {
       const state = await getLobby(roomCode, session.participantToken, controller.signal);
       if (!controller.signal.aborted && !stopped && cycle === generation && stamp === revision)
         accept(state, false);
     } catch (cause) {
-      if (!controller.signal.aborted && !stopped && cycle === generation && stamp === revision)
-        fail(cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR');
+      if (
+        (!controller.signal.aborted || timedOut) &&
+        !stopped &&
+        cycle === generation &&
+        stamp === revision
+      ) {
+        const code = !timedOut && cause instanceof ApiError ? cause.code : syncCode;
+        // NOT_FOUND: the Lobby REST endpoint is not deployed yet, so keep the sync failure.
+        fail(code === 'NOT_FOUND' ? syncCode : code);
+      }
     } finally {
       clearTimeout(timer);
       if (fallback === controller) fallback = undefined;
@@ -171,8 +184,9 @@ export function watchLobby(options: Options): () => void {
           : timeout
             ? 'NETWORK_ERROR'
             : 'INVALID_RESPONSE';
-        fail(code);
-        if (!stopped) void restFallback(stamp, cycle);
+        // Terminal codes end the Lobby now; anything else tries REST before showing a notice.
+        if (terminalCodes.includes(code)) fail(code);
+        else void restFallback(stamp, cycle, code);
       } else {
         syncing = false;
         accept(payload, false);
@@ -244,7 +258,7 @@ export function watchLobby(options: Options): () => void {
   socket.on('room:closed', roomClosed);
   socket.on('room:expired', roomExpired);
   document.addEventListener('visibilitychange', visible);
-  onReconnecting(true);
+  // No banner for the first connection: nothing was lost yet. connect_error still shows it.
   socket.connect();
   return stop;
 }

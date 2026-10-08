@@ -99,7 +99,8 @@ describe('Lobby realtime UI (F7)', () => {
   it('shows a reconnect banner, resyncs and replaces the list without refreshing', async () => {
     setup();
     await ready();
-    expect(await screen.findByText(/Your room membership is kept briefly/)).toBeInTheDocument();
+    // The first connection is not a reconnect, so no banner yet.
+    expect(screen.queryByText(/Your room membership is kept briefly/)).not.toBeInTheDocument();
     event('connect');
     expect(screen.queryByText(/Your room membership is kept briefly/)).not.toBeInTheDocument();
     const next: LobbyStateDto = {
@@ -149,7 +150,8 @@ describe('Lobby realtime UI (F7)', () => {
     act(() => socket.ack({ error: { code: 'INTERNAL_ERROR', message: 'SELECT private token' } }));
     await waitFor(() => expect(rooms.getLobby).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
-    expect(screen.getByText(getErrorMessage('INTERNAL_ERROR'))).toBeInTheDocument();
+    // REST recovered, so the failed sync shows no notice.
+    expect(screen.queryByText(getErrorMessage('INTERNAL_ERROR'))).not.toBeInTheDocument();
     expect(screen.queryByText(/SELECT/)).not.toBeInTheDocument();
   });
   it.each(['ROOM_CLOSED', 'ROOM_EXPIRED'])(

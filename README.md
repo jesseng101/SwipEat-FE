@@ -304,12 +304,15 @@ malformed data never replaces the current Lobby. A late sync acknowledgement or
 REST fallback cannot overwrite a newer broadcast. Returning to a visible tab
 requests a fresh snapshot.
 
-The page shows **Reconnecting…** during connection loss. Socket.IO retries transport
+The page shows **Reconnecting…** after a connection loss or a failed connection
+attempt, not while the first connection is being set up. Socket.IO retries transport
 failures itself; middleware/server disconnects that do not retry automatically are
 retried after two seconds unless the session or room has ended. On connection,
 the client requests `lobby:sync` with a five-second acknowledgement deadline.
 Error/malformed/timeout acknowledgements preserve the store and use Lobby REST
-as a fallback. All notices use local error messages, never raw server text.
+as a fallback; a terminal error code ends the Lobby without the fallback. A notice
+is shown only if the fallback also fails (a `404 NOT_FOUND` from a BE without the
+Lobby endpoint reports the original sync failure). All notices use local error messages, never raw server text.
 
 `INVALID_SESSION` clears the old credential and returns to Join. `session:ended`
 clears the session/store and goes Home. A session removed in another tab also

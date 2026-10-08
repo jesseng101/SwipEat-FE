@@ -152,7 +152,7 @@ describe('Lobby realtime lifecycle', () => {
     expect(onState).not.toHaveBeenCalled();
     socket.ack(state, 1);
     expect(onState).toHaveBeenLastCalledWith(state);
-    expect(onReconnecting.mock.calls.map((call) => call[0])).toEqual([true, false, true, false]);
+    expect(onReconnecting.mock.calls.map((call) => call[0])).toEqual([false, true, false]);
   });
   it('falls back to REST for an error ack, preserving state until a valid response arrives', async () => {
     const get = vi.spyOn(rooms, 'getLobby').mockResolvedValue(state);
@@ -162,7 +162,29 @@ describe('Lobby realtime lifecycle', () => {
     expect(onState).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(onState).toHaveBeenCalledWith(state));
     expect(get).toHaveBeenCalledTimes(1);
-    expect(onNotice).toHaveBeenCalledWith({ code: 'INTERNAL_ERROR' });
+    // The fallback recovered, so the failed sync is not shown to the user.
+    expect(onNotice).not.toHaveBeenCalled();
+  });
+  it('shows one notice with the sync failure when the Lobby REST endpoint is missing', async () => {
+    vi.spyOn(rooms, 'getLobby').mockRejectedValue(new ApiError('NOT_FOUND', 'private', 404));
+    start();
+    socket.server('connect');
+    socket.ack(undefined, 0, new Error('timeout'));
+    await vi.waitFor(() => expect(onNotice).toHaveBeenCalledTimes(1));
+    expect(onNotice).toHaveBeenLastCalledWith({ code: 'NETWORK_ERROR' });
+    expect(onError).not.toHaveBeenCalled();
+  });
+  it('ends immediately for a terminal error ack without calling REST', () => {
+    const get = vi.spyOn(rooms, 'getLobby');
+    start();
+    socket.server('connect');
+    socket.ack({ error: { code: 'ROOM_CLOSED', message: 'private' } });
+    expect(onError).toHaveBeenCalledWith('ROOM_CLOSED');
+    expect(get).not.toHaveBeenCalled();
+  });
+  it('does not show the reconnecting banner before the first connection', () => {
+    start();
+    expect(onReconnecting).not.toHaveBeenCalled();
   });
   it('ignores a late REST fallback when a newer broadcast already arrived', async () => {
     let resolve!: (state: LobbyStateDto) => void;
