@@ -5,7 +5,9 @@ import { getLobby, leaveRoom } from '../api/rooms';
 import type { LobbyStateDto } from '../api/types';
 import { LeaveRoomDialog, type LeaveMode } from '../components/LeaveRoomDialog';
 import { RoomErrorState } from '../components/RoomErrorState';
+import { env } from '../config/env';
 import { getErrorMessage } from '../lib/errors';
+import { watchLobby } from '../lib/lobby-realtime';
 import { clearSession, getSession, type StoredSession } from '../lib/session';
 import { roomCodeSchema } from '../lib/validation';
 import { useLobbyStore } from '../stores/lobby';
@@ -55,20 +57,50 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const [refreshRequired, setRefreshRequired] = useState(false);
   const [copying, setCopying] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{ message: string; value?: string }>();
+  const [reconnecting, setReconnecting] = useState(false);
+  const [notice, setNotice] = useState<{ message: string }>();
   const leaveRequest = useRef<AbortController | null>(null);
   const copyRequest = useRef(0);
+  const finished = useRef(false);
+  const liveRevision = useRef(0);
+  // Keep an open dialog aligned with realtime membership; freeze it during submission.
+  const dialogMode =
+    dialog && !busy && session && state?.room.roomCode === roomCode
+      ? modeFor(state, session.participantId)
+      : dialog;
 
   useEffect(() => {
     const controller = new AbortController();
     const stored = getSession(roomCode);
     useLobbyStore.getState().reset();
+    // Listen during the initial REST lookup too: another tab can Leave while it is pending.
+    function storageChanged(event: StorageEvent) {
+      if (
+        !stored ||
+        controller.signal.aborted ||
+        finished.current ||
+        (event.key !== null && event.key !== `swipeat:session:${roomCode}`)
+      )
+        return;
+      const current = getSession(roomCode);
+      if (current?.participantToken === stored.participantToken) return;
+      finished.current = true;
+      controller.abort();
+      leaveRequest.current?.abort();
+      setBusy(false);
+      setDialog(null);
+      useLobbyStore.getState().reset();
+      navigate(current ? `/join/${roomCode}` : '/', { replace: true });
+    }
+    window.addEventListener('storage', storageChanged);
     if (!stored) navigate(`/join/${roomCode}`, { replace: true });
     else
       void getLobby(roomCode, stored.participantToken, controller.signal)
         .then((payload) => {
           if (controller.signal.aborted) return;
-          if (getSession(roomCode)?.participantToken !== stored.participantToken) {
-            navigate(`/join/${roomCode}`, { replace: true });
+          const current = getSession(roomCode);
+          if (current?.participantToken !== stored.participantToken) {
+            navigate(current ? `/join/${roomCode}` : '/', { replace: true });
             return;
           }
           const snapshot = checkedState(payload, roomCode, stored);
@@ -88,9 +120,86 @@ function Lobby({ roomCode }: { roomCode: string }) {
         });
     return () => {
       controller.abort();
+      window.removeEventListener('storage', storageChanged);
       useLobbyStore.getState().reset();
     };
   }, [roomCode, attempt, navigate]);
+
+  useEffect(() => {
+    if (view.phase !== 'ready' || !session) return;
+    const credential = session;
+    function end(code?: string) {
+      if (finished.current) return;
+      finished.current = true;
+      leaveRequest.current?.abort();
+      setBusy(false);
+      setDialog(null);
+      useLobbyStore.getState().reset();
+      if (code && endedRooms.includes(code)) setView({ phase: 'error', code });
+      else {
+        if (getSession(roomCode)?.participantToken === credential.participantToken)
+          clearSession(roomCode);
+        navigate(code ? `/join/${roomCode}` : '/', { replace: true });
+      }
+    }
+    const stop = env.useMock
+      ? undefined
+      : watchLobby({
+          roomCode,
+          session: credential,
+          onState: (payload) => {
+            if (finished.current) return;
+            liveRevision.current++;
+            useLobbyStore.getState().setState(payload);
+          },
+          onError: end,
+          onSessionEnded: () => end(),
+          onReconnecting: setReconnecting,
+          onNotice: (event) => {
+            if (!finished.current)
+              setNotice({ message: 'code' in event ? getErrorMessage(event.code) : event.message });
+          },
+        });
+    return () => {
+      stop?.();
+    };
+  }, [view.phase, session, roomCode, navigate]);
+
+  const expiresAt = state?.room.roomCode === roomCode ? state.room.expiresAt : undefined;
+  useEffect(() => {
+    if (view.phase !== 'ready' || !expiresAt) return;
+    const deadline = Date.parse(expiresAt);
+    let timer: ReturnType<typeof setTimeout>;
+    function checkExpiry() {
+      clearTimeout(timer);
+      if (finished.current) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        finished.current = true;
+        leaveRequest.current?.abort();
+        setBusy(false);
+        setDialog(null);
+        useLobbyStore.getState().reset();
+        setView({ phase: 'error', code: 'ROOM_EXPIRED' });
+      } else timer = setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
+    }
+    // Background timers may be throttled; recheck as soon as the tab becomes visible.
+    function visible() {
+      if (document.visibilityState === 'visible') checkExpiry();
+    }
+    checkExpiry();
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [expiresAt, view.phase]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(undefined), 5_000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   useEffect(
     () => () => {
@@ -109,6 +218,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
       return true;
     }
     if (endedRooms.includes(code)) {
+      finished.current = true;
       setDialog(null);
       useLobbyStore.getState().reset();
       setView({ phase: 'error', code });
@@ -118,10 +228,16 @@ function Lobby({ roomCode }: { roomCode: string }) {
   }
 
   async function refreshMembers(controller: AbortController, credential: StoredSession) {
+    const revision = liveRevision.current;
     const payload = await getLobby(roomCode, credential.participantToken, controller.signal);
     if (controller.signal.aborted) return;
-    const snapshot = checkedState(payload, roomCode, credential);
-    useLobbyStore.getState().setState(snapshot);
+    const latest = useLobbyStore.getState().state;
+    const snapshot = checkedState(
+      revision !== liveRevision.current && latest ? latest : payload,
+      roomCode,
+      credential,
+    );
+    if (revision === liveRevision.current) useLobbyStore.getState().setState(snapshot);
     setDialog(modeFor(snapshot, credential.participantId));
     setSelected('');
     setRefreshRequired(false);
@@ -136,7 +252,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
     const snapshot = useLobbyStore.getState().state;
     if (!snapshot || snapshot.room.roomCode !== roomCode) return;
     const currentMode = modeFor(snapshot, session.participantId);
-    if (!refreshOnly && currentMode !== dialog) {
+    if (!refreshOnly && currentMode !== dialogMode) {
       setDialog(currentMode);
       setSelected('');
       setLeaveError('Room membership changed. Please review your leave choice.');
@@ -145,7 +261,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
     if (
       !refreshOnly &&
       (refreshRequired ||
-        (dialog === 'transfer' &&
+        (currentMode === 'transfer' &&
           !snapshot.participants.some(
             (person) =>
               person.participantId === selected &&
@@ -156,6 +272,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
       return;
     const controller = new AbortController();
     leaveRequest.current = controller;
+    setDialog(currentMode);
     setBusy(true);
     setLeaveError(undefined);
     try {
@@ -165,7 +282,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
           await leaveRoom(
             roomCode,
             session.participantToken,
-            dialog === 'transfer' ? selected : undefined,
+            currentMode === 'transfer' ? selected : undefined,
             controller.signal,
           );
         } catch (cause) {
@@ -264,6 +381,16 @@ function Lobby({ roomCode }: { roomCode: string }) {
         </p>
       ) : (
         <>
+          {reconnecting && (
+            <p role="status" className="rounded-xl border border-line bg-brand-50 p-3 text-sm">
+              Reconnecting… Your room membership is kept briefly while we reconnect.
+            </p>
+          )}
+          {notice && (
+            <p role="status" className="rounded-xl border border-line bg-brand-50 p-3 text-sm">
+              {notice.message}
+            </p>
+          )}
           <p className="text-2xl font-extrabold tracking-tight">
             Room <span className="font-mono text-3xl tracking-wider">{state.room.roomCode}</span>
           </p>
@@ -335,7 +462,11 @@ function Lobby({ roomCode }: { roomCode: string }) {
               ))}
             </ul>
           </div>
-          <p className="text-sm text-muted italic">Waiting for participants…</p>
+          <p className="text-sm text-muted italic">
+            {state.room.participantCount >= state.room.maxParticipants
+              ? 'Room is full.'
+              : 'Waiting for participants…'}
+          </p>
           <button
             type="button"
             className={`${secondary} mt-auto w-full`}
@@ -349,14 +480,19 @@ function Lobby({ roomCode }: { roomCode: string }) {
           >
             Leave room
           </button>
-          {dialog && (
+          {dialogMode && (
             <LeaveRoomDialog
-              mode={dialog}
+              mode={dialogMode}
               candidates={candidates}
               selected={selected}
               onSelect={setSelected}
               busy={busy}
-              error={leaveError}
+              error={
+                leaveError ??
+                (dialogMode !== dialog
+                  ? 'Room membership changed. Please review your leave choice.'
+                  : undefined)
+              }
               refreshRequired={refreshRequired}
               onRefresh={() => void confirmLeave(true)}
               onConfirm={() => void confirmLeave()}

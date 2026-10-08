@@ -18,7 +18,7 @@ npm run dev                 # http://localhost:5173, reloads on save
 
 With `VITE_USE_MOCK=true` (the default in `.env.example`) room API calls are answered by mock data in the browser, so **the backend does not need to be running**. Place search calls the public Photon service and requires internet; presets work without that search service. The browser console shows `[MSW] Mocking enabled.` when mocks are on. Set `VITE_USE_MOCK=false` to call the real backend at `VITE_API_URL`.
 
-Home, Create Room, Join Room and Lobby/Leave are implemented:
+Home, Create Room, Join Room, Lobby/Leave and the real-backend socket client are implemented:
 
 | Route             | Screen                               |
 | ----------------- | ------------------------------------ |
@@ -129,9 +129,9 @@ automatically in the real database.
    real preview endpoint should allow navigation to `/join/<ROOMCODE>`.
 
 Successful creation and navigation check F4's create flow. F6 displays Host
-membership when the Lobby REST endpoint is available; with BE commit `5323248`,
-the destination instead shows safe retry feedback because that endpoint is absent.
-Lobby/Leave integration awaits BE H2/H5; real-time updates belong to F7.
+membership through Lobby REST. That endpoint was absent in BE commit `5323248`,
+used for the original F4 verification, and is available in current BE `dev`
+commit `ad3a86f`. F7 connects the Lobby to real-time membership events.
 
 Real integration was checked on 7 Oct 2026 against BE `dev` commit `5323248`
 using an isolated PostgreSQL database and a 375px browser with mocks disabled.
@@ -140,12 +140,11 @@ token-hash matching, real validation-field feedback, duplicate-submit prevention
 network retry, session-storage recovery without a second POST, and Home preview
 success/not-found checks passed. No FE API adaptation was needed.
 
-Known shared T3 validation issue: the documented FE/BE nickname regex still
-accepts keycap emoji such as `1\uFE0F\u20E3` (`1️⃣`). The real create endpoint
-returned `201` for this case, although BR-02 requires emoji rejection. The shared
-schemas, their tests and the documented regex need a coordinated T3 correction;
-this check does not establish complete emoji rejection or the sprint's Definition
-of Done. PR approval, CI, merge into `dev` and QA verification remain required.
+The original T3 nickname regex accepted keycap emoji such as `1\uFE0F\u20E3`
+(`1️⃣`). Thy corrected both FE and BE with a forbidden-pattern check for enclosing
+marks and variation selectors; BE `ad3a86f` and current FE `dev` include that fix
+and regression tests. PR approval, CI, merge into `dev` and QA verification remain
+required for subsequent changes.
 
 ## Join Room and error screens (F5)
 
@@ -223,18 +222,15 @@ full preview screens passed, including capacity held by grace-period participant
 Closing, expiring or filling a room after its preview was loaded also prevented
 the final Join and showed the matching error screen.
 
-At that BE commit, `GET /rooms/:roomCode/lobby` is not implemented and returns
-`404 NOT_FOUND`. Existing-session restoration therefore remains pending real BE
-integration; the FE retains the saved credential and displays a safe retry screen
-without creating another participant. This also prevents a second Join from a tab
-that finds another tab's saved session. Restoration, invalid-session cleanup and
-simultaneous-tab entry remain covered with mocks until the Lobby endpoint lands.
+At that historical BE commit, `GET /rooms/:roomCode/lobby` returned `404 NOT_FOUND`.
+The FE retained saved credentials and offered retry without creating a duplicate.
+Current BE `ad3a86f` provides that endpoint, so saved-session restoration can now
+be checked with the real API. Temporary lookup failures still preserve credentials.
 The concurrent-tab test waits for both rendered Lobby screens as well as checking
 one Join request and one Guest, since router state may precede the React render.
 
-The shared T3 keycap-emoji issue described in F4 still applies to Guest nicknames.
-Complete F5 verification requires that coordinated correction, the real Lobby
-endpoint, PR approval/green CI, merge into `dev` and QA's related test run.
+The T3 correction described in F4 also applies to Guest nicknames. Complete F5
+verification includes real-session restoration and QA's related test run.
 
 ## Lobby and Leave (F6)
 
@@ -291,11 +287,131 @@ native clipboard write/read, modal keyboard navigation and Escape, successor
 rejection/reselection, Host transfer, Guest Leave and Host closure. A 255-character
 place label did not overflow, and the desktop column remained centered at 480px.
 
-BE `dev` commit `5323248` does not provide Lobby or Leave REST endpoints. F6
-therefore awaits real integration with H2/H5. Socket broadcasts, automatic tab
-exit, disconnect/reconnect timers and live membership updates are F7 work; mock
-pages currently load a snapshot. This step links to **AB#26** and still requires
-PR review, green CI, merge into `dev` and QA verification.
+Current BE `ad3a86f` provides Lobby/Leave REST and the events used by F7. With
+mocks enabled, pages load REST snapshots; the real socket is intentionally disabled
+because mock credentials are not valid on the BE. This step links to **AB#26**.
+
+## Realtime Lobby (F7)
+
+Use `VITE_USE_MOCK=false` with the real BE. `connectLobby()` creates an isolated
+Socket.IO connection with the saved token in handshake auth. Listeners are attached
+before connecting. Leaving the Lobby removes listeners, cancels pending retries
+and disconnects the socket, including during React StrictMode cleanup.
+
+`lobby:state` replaces the complete store and shows a five-second membership toast.
+Initial/resync snapshots show no event toast. Other-room payloads are ignored;
+malformed data never replaces the current Lobby. A late sync acknowledgement or
+REST fallback cannot overwrite a newer broadcast. Returning to a visible tab
+requests a fresh snapshot.
+
+The page shows **Reconnecting…** after a connection loss or a failed connection
+attempt, not while the first connection is being set up. Socket.IO retries transport
+failures itself; middleware/server disconnects that do not retry automatically are
+retried after two seconds unless the session or room has ended. On connection,
+the client requests `lobby:sync` with a five-second acknowledgement deadline.
+Error/malformed/timeout acknowledgements preserve the store and use Lobby REST
+as a fallback; a terminal error code ends the Lobby without the fallback. A notice
+is shown only if the fallback also fails (a `404 NOT_FOUND` from a BE without the
+Lobby endpoint reports the original sync failure). All notices use local error messages, never raw server text.
+
+`INVALID_SESSION` clears the old credential and returns to Join. `session:ended`
+clears the session/store and goes Home. A session removed in another tab also
+goes Home while this tab is offline; replacement credentials are preserved.
+`room:closed` and `room:expired` show their reason and **Back to Home**, with no
+automatic redirect. A local timer also expires the screen at `room.expiresAt`,
+and checks again when a background tab becomes visible. Terminal screens cannot
+be overwritten by late socket responses.
+
+To check real integration, use the BE/FE setup in **Check F4 with the real backend**.
+Both repositories need current `dev`; apply BE migrations before starting. Use
+the exact browser origin in `FRONTEND_URL` and a development database.
+
+1. In browser profile A, create a room. In a separate profile/device B, join by
+   its link. Both Lobbies should update without refresh; no mock codes are seeded
+   in the real database.
+2. Open a second room in another profile and check that first-room events do not
+   change it. Open two tabs with the same session: there is one participant;
+   closing one tab leaves membership connected.
+3. Confirm Guest Leave: the list updates everywhere, the nickname becomes free,
+   and every tab sharing that Guest session goes Home.
+4. Confirm Host Leave with a chosen connected successor. Check the Host badge
+   updates everywhere; the old Host's tabs go Home. Host Leave alone closes the room.
+5. Turn off network on one device for 20 seconds, then restore it: the same
+   participant returns. A Host retains the role. Detection time is separate from
+   the BE's 60-second grace timer.
+6. Keep network off until more than 60 seconds after the server detects disconnect.
+   A Guest is removed. A Host transfers to the earliest-joined connected participant
+   or closes the room if none exists. Returning after timeout starts Join again;
+   the former Host rejoins as a new Guest.
+7. Set a test room's `expires_at` into the past using Adminer. Connected Lobbies
+   should receive **Room expired** within the job's one-minute interval, retain
+   the reason on screen and offer **Back to Home**. Reconnecting receives expiry
+   feedback too.
+
+Real integration passed on 7 Oct 2026 against BE `ad3a86f`, with mocks disabled,
+isolated PostgreSQL, and five independent headless Edge browser contexts at 375px.
+Checks covered create/join broadcasts, room isolation, shared-session tabs,
+Guest Leave, chosen Host transfer, reconnect after 20 real seconds, timeout after
+70 real seconds, automatic Host transfer/closure, rejoining as Guest, closed/expired
+room reconnect, and server expiry with its reason retained on screen. The browser
+harness disabled background throttling to keep the online observer active.
+These checks simulate browser profiles; QA still needs to verify two physical
+phones and their actual network loss/recovery. The Vitest suite also covers the
+local expiry timer, late responses, error acknowledgements and socket cleanup.
+
+A further F7 audit added regression coverage for Leave arriving before the storage
+event, Leave while another tab's initial Lobby request is pending, and closure
+coinciding with the local expiry check. Session removal goes Home, pending work
+is cancelled, and a closed-room reason is preserved. Replacement credentials
+continue to be kept for the next Join lookup.
+
+The pre-PR audit also covers live changes while the Leave dialog is open: if all
+successors disconnect, the Host sees the close-room warning; if someone reconnects,
+the dialog requires choosing a connected successor again before confirming.
+
+F7 and the related F6 integration use **AB#26**. Completing the sprint still
+requires PR approval, green CI, merge into `dev` and QA's regression on that build.
+
+### Check on a phone over local Wi-Fi
+
+Keep the laptop and phones on the same Wi-Fi. Run `ipconfig` on the laptop and
+find the Wi-Fi adapter's IPv4 address. Replace `<LAPTOP_IP>` below with that address;
+the examples are placeholders. Use the real BE and the existing development
+database setup; keep `DATABASE_URL` in the BE's local `.env`.
+
+In one PowerShell terminal:
+
+```powershell
+cd D:\QLDAPM\SwipEat-BE
+$env:FRONTEND_URL = 'http://<LAPTOP_IP>:5173'
+npm run dev
+```
+
+In a second terminal:
+
+```powershell
+cd D:\QLDAPM\SwipEat-FE
+$env:VITE_API_URL = 'http://<LAPTOP_IP>:4000'
+$env:VITE_USE_MOCK = 'false'
+npm run dev -- --host 0.0.0.0
+```
+
+Open `http://<LAPTOP_IP>:5173` on the laptop and phones. Use that same origin on
+all devices so it matches BE CORS and generated invite links. `localhost` on a
+phone refers to the phone itself. If Windows prompts for Node network access,
+allow the private network; keep the laptop awake while testing.
+
+Follow the seven real-integration checks above. To test disconnect, disable both
+Wi-Fi and mobile data on the affected phone while leaving the other device online.
+Start counting the 60-second grace period when the online Lobby marks that person
+as reconnecting, rather than when Wi-Fi was switched off. Also try backgrounding
+the browser and returning; the displayed membership should resync.
+
+LAN HTTP allows the basic flows, but automatic clipboard writing and Web Locks
+require a secure context ([MDN](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts/features_restricted_to_secure_contexts)).
+On HTTP, use the displayed copy fallback to select/copy the invite manually.
+Use HTTPS when validating automatic clipboard copy and simultaneous first joins
+from two tabs. After changing the API URL or mock setting, restart Vite.
 
 ## Epic 1 mock API (F2)
 
@@ -367,7 +483,7 @@ still works normally; it is not renewed on every request.
 
 Web Locks serialize mock mutations across tabs; without them, serialization is
 per tab. Blocked storage falls back to memory. Cross-device events and grace timers
-require real BE/F7 integration.
+require the real BE with mocks disabled.
 
 To reset the mock rooms, remove their key and reload. Created/joined sessions
 become invalid; default fixture rooms and tokens are restored:

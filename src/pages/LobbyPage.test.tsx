@@ -12,6 +12,9 @@ import { MOCK_ROOMS_STORAGE_KEY, mockRoomStore } from '../mocks/room-store';
 import { routes } from '../routes';
 import { useLobbyStore } from '../stores/lobby';
 
+// F6 checks REST/UI; realtime lifecycle and socket events have separate F7 coverage.
+vi.mock('../lib/lobby-realtime', () => ({ watchLobby: vi.fn(() => () => {}) }));
+
 const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
 const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
 const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
