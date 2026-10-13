@@ -1,6 +1,8 @@
 import type { RouteObject } from 'react-router-dom';
 
 import { AppLayout } from './components/AppLayout';
+import { ContextBoundary } from './components/ContextBoundary';
+import { ContextPage } from './pages/ContextPage';
 import { CreateRoomPage } from './pages/CreateRoomPage';
 import { HomePage } from './pages/HomePage';
 import { JoinRoomPage } from './pages/JoinRoomPage';
@@ -16,6 +18,15 @@ export const routes: RouteObject[] = [
       { path: '/create', element: <CreateRoomPage /> },
       { path: '/join/:roomCode', element: <JoinRoomPage /> },
       { path: '/room/:roomCode', element: <LobbyPage /> },
+      {
+        path: '/room/:roomCode',
+        element: <ContextBoundary />,
+        children: [
+          { path: 'criteria', element: <ContextPage screen="criteria" /> },
+          { path: 'status', element: <ContextPage screen="status" /> },
+          { path: 'deck', element: <ContextPage screen="deck" /> },
+        ],
+      },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

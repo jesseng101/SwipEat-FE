@@ -1,9 +1,9 @@
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
-import type { ApiErrorResponse, LobbyStateDto } from '../api/types';
+import type { ApiErrorResponse, ContextServerToClientEvents, LobbyStateDto } from '../api/types';
 import { env } from '../config/env';
 
-interface ServerEvents {
+interface ServerEvents extends ContextServerToClientEvents {
   'lobby:state': (state: LobbyStateDto) => void;
   'session:ended': (payload: { reason: 'LEFT' }) => void;
   'room:closed': (payload: { roomCode: string }) => void;
