@@ -3,6 +3,7 @@ import type { RouteObject } from 'react-router-dom';
 import { AppLayout } from './components/AppLayout';
 import { ContextBoundary } from './components/ContextBoundary';
 import { ContextPage } from './pages/ContextPage';
+import { CriteriaPage } from './pages/CriteriaPage';
 import { CreateRoomPage } from './pages/CreateRoomPage';
 import { HomePage } from './pages/HomePage';
 import { JoinRoomPage } from './pages/JoinRoomPage';
@@ -22,7 +23,7 @@ export const routes: RouteObject[] = [
         path: '/room/:roomCode',
         element: <ContextBoundary />,
         children: [
-          { path: 'criteria', element: <ContextPage screen="criteria" /> },
+          { path: 'criteria', element: <CriteriaPage /> },
           { path: 'status', element: <ContextPage screen="status" /> },
           { path: 'deck', element: <ContextPage screen="deck" /> },
         ],

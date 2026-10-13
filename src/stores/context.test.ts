@@ -62,4 +62,62 @@ describe('private context store', () => {
     store.getState().reset();
     expect(store.getState().scope).toBeNull();
   });
+  it('confirms own saves without an artificial cross-tab conflict', () => {
+    const store = createContextStore();
+    const scope = { roomCode: 'FIVE00', participantId: stateFixture().me.participantId };
+    store.getState().activate(scope);
+    store.getState().recover(scope, stateFixture());
+    const sent = { ...criteriaInput, radiusKm: 5 as const };
+    store.getState().editDraft(sent);
+    const saved = criteriaFixture({ radiusKm: 5, version: 2 });
+    // A socket recovery may arrive before the mutation's HTTP response.
+    store.getState().recover(scope, stateFixture({ myCriteria: saved }));
+    expect(store.getState().confirmCriteria(scope, 1, saved, sent)).toBe(true);
+    expect(store.getState().conflict).toBeNull();
+    expect(store.getState().localDraft).toBeNull();
+  });
+  it('does not let a late save acknowledgment overwrite a newer tab or discard new local edits', () => {
+    const store = createContextStore();
+    const scope = { roomCode: 'FIVE00', participantId: stateFixture().me.participantId };
+    store.getState().activate(scope);
+    store.getState().recover(scope, stateFixture());
+    store.getState().editDraft({ ...criteriaInput, radiusKm: 5 });
+    store
+      .getState()
+      .recover(scope, stateFixture({ myCriteria: criteriaFixture({ radiusKm: 10, version: 3 }) }));
+    expect(
+      store
+        .getState()
+        .confirmCriteria(scope, 1, criteriaFixture({ radiusKm: 5, version: 2 }), criteriaInput),
+    ).toBe(false);
+    expect(store.getState().state?.myCriteria?.radiusKm).toBe(10);
+    expect(store.getState().localDraft?.radiusKm).toBe(5);
+    expect(store.getState().conflict?.version).toBe(3);
+    store.getState().editDraft({ ...criteriaInput, radiusKm: 15 });
+    expect(
+      store.getState().confirmCriteria(scope, 1, criteriaFixture({ radiusKm: 5, version: 4 }), {
+        ...criteriaInput,
+        radiusKm: 5,
+      }),
+    ).toBe(true);
+    expect(store.getState().localDraft?.radiusKm).toBe(15);
+  });
+  it('rejects acknowledgments from a previous round or after locking', () => {
+    const store = createContextStore();
+    const scope = { roomCode: 'FIVE00', participantId: stateFixture().me.participantId };
+    store.getState().activate(scope);
+    const state = stateFixture();
+    state.round!.roundNo = 2;
+    state.status!.round = state.round!;
+    store.getState().recover(scope, state);
+    expect(
+      store.getState().confirmCriteria(scope, 1, criteriaFixture({ version: 9 }), criteriaInput),
+    ).toBe(false);
+    state.round!.phase = 'GENERATING';
+    store.getState().recover(scope, state);
+    expect(
+      store.getState().confirmCriteria(scope, 2, criteriaFixture({ version: 9 }), criteriaInput),
+    ).toBe(false);
+    expect(store.getState().state?.myCriteria?.version).toBe(1);
+  });
 });

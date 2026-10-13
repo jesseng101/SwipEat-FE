@@ -1,37 +1,28 @@
+import { Link } from 'react-router-dom';
+
 import { useContextStore } from '../stores/context';
 
-/** T10 read-only route shells; T12–T14 provide the full form, progression and Epic 3 handoff. */
-export function ContextPage({ screen }: { screen: 'criteria' | 'status' | 'deck' }) {
+/** Status/deck route shells until T13–T14. Criteria entry points belong to T12. */
+export function ContextPage({ screen }: { screen: 'status' | 'deck' }) {
+  const scope = useContextStore((s) => s.scope);
   const state = useContextStore((s) => s.state);
   const conflict = useContextStore((s) => s.conflict);
   if (!state) return null;
   const phase = state.round?.phase;
   const title =
-    screen === 'criteria'
-      ? 'Personal criteria'
-      : screen === 'deck'
-        ? 'Master Deck'
-        : phase === 'NO_MATCH'
-          ? 'No matching places'
-          : phase === 'GENERATING'
-            ? 'Preparing places'
-            : 'Group completion';
+    screen === 'deck'
+      ? 'Master Deck'
+      : phase === 'NO_MATCH'
+        ? 'No matching places'
+        : phase === 'GENERATING'
+          ? 'Preparing places'
+          : 'Group completion';
   return (
     <section className="flex flex-col gap-4">
       <h1 className="text-2xl font-bold">{title}</h1>
       <p className="text-sm text-muted">Your personal criteria remain private.</p>
       {conflict && (
         <p role="status">Updated in another tab. Your unsaved changes have been kept.</p>
-      )}
-      {screen === 'criteria' && (
-        <p>
-          Criteria status:{' '}
-          {state.myCriteria?.status === 'SUBMITTED'
-            ? 'Submitted'
-            : state.myCriteria
-              ? 'In Progress'
-              : 'Not Started'}
-        </p>
       )}
       {screen === 'status' && (
         <>
@@ -55,6 +46,14 @@ export function ContextPage({ screen }: { screen: 'criteria' | 'status' | 'deck'
             ))}
           </ul>
           {phase === 'NO_MATCH' && <p>Mandatory constraints were not relaxed.</p>}
+          {scope && state.me.inRound && ['COLLECTING', 'NO_MATCH'].includes(phase ?? '') && (
+            <Link
+              to={`/room/${scope.roomCode}/criteria?edit=true`}
+              className="inline-flex min-h-12 items-center justify-center rounded-xl border border-line px-4 font-semibold text-accent-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
+            >
+              {phase === 'NO_MATCH' ? 'Review My Criteria' : 'Edit My Criteria'}
+            </Link>
+          )}
         </>
       )}
       {screen === 'deck' && (

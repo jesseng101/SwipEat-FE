@@ -10,7 +10,8 @@ describe('context recovery routing', () => {
     expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/status');
     expect(contextRoute('FIVE00', state, true)).toBe('/room/FIVE00/criteria');
     state.round!.phase = 'GENERATING';
-    expect(contextRoute('FIVE00', state, true)).toBe('/room/FIVE00/status');
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/status');
+    expect(contextRoute('FIVE00', state, true)).toBe('/room/FIVE00/criteria');
     state.round!.phase = 'NO_MATCH';
     expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/status');
     state.round!.phase = 'DECK_READY';

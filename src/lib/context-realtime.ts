@@ -309,6 +309,7 @@ export function watchContext(options: Options) {
   void refresh();
   return {
     refresh,
+    reportError: report,
     stop: () => {
       stop();
       if (store.getState().scope === scope) store.getState().reset();

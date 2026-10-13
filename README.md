@@ -597,9 +597,9 @@ precedence over conflicting v1.0 task wording.
   screen. Explicit `/criteria?edit=true` permits Edit/Review while COLLECTING/NO_MATCH.
   Waiting participants return to Lobby with `location.state.contextWaitingReason` for T11.
 
-The three new pages are **read-only route shells**. T11 adds the Lobby Start/waiting UI;
-T12–T14 add the interactive criteria, progression and deck/EPIC 3 handoff screens. T10 does
-not complete these screen tasks or replace real BE integration (T17).
+The criteria route now provides the T12 form described below. Status and deck remain route
+shells until T13–T14; T11 adds the Lobby Start/waiting UI. These tasks do not replace real BE
+integration (T17).
 
 ### Mock development and verification
 
@@ -624,7 +624,7 @@ sessionApi.saveSession(roomCode, { participantId: current.me.participantId, part
 location.assign('/room/FIVE00/criteria');
 ```
 
-Expected: the Personal criteria shell restores the round. To exercise progression from the
+Expected: the Personal criteria form restores the round. To exercise progression from the
 console after navigation, re-import `contextApi` as above and submit the first three fixture
 members:
 
@@ -665,6 +665,60 @@ Tests cover HTTP/auth/wrappers, privacy, partial drafts, same-record multi-tab w
 Start/Generate, Proceed exclusions, Cancel, No Match revision, technical retry, full rooms,
 Host transfer, room closure during generation, stale recovery and terminal routing. Real sockets
 and the catalog still require T17 integration checks.
+
+## Personal Criteria Form (T12)
+
+`/room/:roomCode/criteria` loads the supported choices from `GET /context/options` and restores
+your own saved criteria from context recovery. It uses the existing Mango theme and native
+radio/checkbox controls with keyboard focus, accessible groups and inline field errors.
+
+- Radius, budget and cuisines are required for Submit. Radius accepts 1/3/5/10/15 km. Cuisine
+  No Preference is exclusive; selecting a specific cuisine removes it. Dietary and allergy
+  selections are optional, strict exclusions, and may be empty.
+- **Save Draft** stores incomplete choices on the server. Ordinary edits are held in memory
+  until Save Draft or Submit; refresh restores the last server-confirmed version. No real
+  criteria are persisted in browser storage by the form.
+- **Submit Criteria** validates every field, submits once and opens Group Status. Requests
+  disable the form while pending; failures retain entered choices and show safe feedback.
+- **Edit My Criteria** on Status and **Review My Criteria** after No Match open
+  `/criteria?edit=true`. Opening alone never sends PUT. The first actual change to a submitted
+  record saves it as Draft, so it must be submitted again. If this save fails, choices remain
+  unsaved and the user may retry Save Draft; the previous submission remains authoritative
+  until the server confirms the draft.
+- A newer save from another tab updates a clean form. Dirty forms retain local changes and
+  offer **Use Saved Version**, **Save My Changes** or **Submit My Changes**. An older HTTP save
+  response cannot overwrite a newer confirmed criteria version.
+- An edit view stays read-only when generation starts. A server-reported lock also disables
+  editing if the following recovery fails. Deck-ready recovery still opens the deck route.
+  Expired/closed rooms and invalid sessions use the boundary's existing terminal handling.
+
+### Run and check the form with mocks
+
+Before T11's Start UI is available, start Vite with mocks and use the fixture setup in the
+T10 section above. These are synthetic mock credentials, not real backend sessions.
+
+```powershell
+$env:VITE_USE_MOCK = 'true'
+npm run dev
+```
+
+1. Open `http://localhost:5173`, run the fixture setup in the browser console, and open the
+   criteria route. Submit without required choices: all missing fields show feedback.
+2. Select only a radius, Save Draft, then reload: radius is restored and the remaining required
+   choices can still be empty. Edit without saving and reload: only the saved version returns.
+3. Complete radius, budget and cuisines; leave dietary/allergies empty and Submit. Group Status
+   opens. Edit My Criteria restores the submission; change a choice, observe Draft, then resubmit.
+4. Open the same criteria edit link in a second tab. Make unsaved changes in the first tab, then
+   Save Draft in the second: the first tab keeps its input and offers conflict resolution.
+5. Use the T10 No Match scenario to reach Review My Criteria. Revise the submitted constraint,
+   observe the round reopening, then submit again. Generation controls remain a T13/T14 task.
+6. Check at 375 px and desktop widths: choices wrap without horizontal overflow. Tab reaches
+   each group; arrows change a radio selection and Space toggles a checkbox. On missing fields,
+   Submit focuses the first invalid group.
+
+Component tests cover AC-02.1–02.6, saved-draft restore, server field errors, double submission,
+cross-tab conflicts, stale save acknowledgments, No Match revision, reconnect/lock handling and
+room expiry. Real Epic 2 REST/socket integration and physical-device QA remain T17/QA work.
 
 ## Troubleshooting
 

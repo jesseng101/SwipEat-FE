@@ -16,6 +16,12 @@ interface ContextStoreState {
   conflict: MyCriteriaDto | null;
   activate: (scope: ContextScope) => void;
   recover: (scope: ContextScope, state: ContextStateDto) => void;
+  confirmCriteria: (
+    scope: ContextScope,
+    roundNo: number,
+    criteria: MyCriteriaDto,
+    sent: CriteriaInput,
+  ) => boolean;
   editDraft: (draft: CriteriaInput | null) => void;
   acceptServerCriteria: () => void;
   setError: (code: string | null) => void;
@@ -59,6 +65,32 @@ export function createContextStore() {
             ? current.conflict
             : null;
       set({ state, localDraft, conflict, error: null });
+    },
+    confirmCriteria: (scope, roundNo, criteria, sent) => {
+      const current = get();
+      const state = current.state;
+      if (
+        current.scope !== scope ||
+        state?.round?.roundNo !== roundNo ||
+        !state.me.inRound ||
+        !['COLLECTING', 'NO_MATCH'].includes(state.round.phase)
+      )
+        return false;
+      // Another tab can commit after us but before our HTTP response arrives.
+      if ((state.myCriteria?.version ?? 0) > criteria.version) {
+        set({ conflict: state.myCriteria });
+        return false;
+      }
+      const unchanged =
+        !current.localDraft ||
+        JSON.stringify(current.localDraft) === JSON.stringify(toCriteriaInput(sent));
+      set({
+        state: { ...state, myCriteria: structuredClone(criteria) },
+        localDraft: unchanged ? null : current.localDraft,
+        conflict: null,
+        error: null,
+      });
+      return true;
     },
     editDraft: (localDraft) =>
       set({ localDraft: localDraft ? structuredClone(toCriteriaInput(localDraft)) : null }),
