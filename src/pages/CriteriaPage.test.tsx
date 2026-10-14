@@ -451,6 +451,46 @@ describe('T12 personal criteria form', () => {
     expect(selected('Maximum travel distance', '3 km')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Submit Criteria' })).not.toBeInTheDocument();
   });
+  it('unlocks the form when a later recovery shows collection again (failed generation)', async () => {
+    await open();
+    fillRequired();
+    server.use(
+      http.post(`${criteriaUrl}/submit`, () => {
+        server.use(
+          http.get(`${env.apiUrl}/api/v1/rooms/${code}/context/state`, () => HttpResponse.error(), {
+            once: true,
+          }),
+        );
+        return HttpResponse.json(
+          { error: { code: 'CRITERIA_LOCKED', message: 'secret' } },
+          { status: 409 },
+        );
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Criteria' }));
+    await screen.findByText('Criteria are locked because generation has started.');
+    act(() => {
+      const current = useContextStore.getState();
+      current.recover(current.scope!, structuredClone(current.state!));
+    });
+    expect(
+      screen.queryByText('Criteria are locked because generation has started.'),
+    ).not.toBeInTheDocument();
+    expect(selected('Maximum travel distance', '5 km')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Submit Criteria' })).toBeEnabled();
+  });
+  it('enables Save Draft only for a local change, so it never revokes a submission by itself', async () => {
+    await open();
+    expect(screen.getByRole('button', { name: 'Save Draft' })).toBeDisabled();
+    expect(await getMyCriteria(code, token)).toBeNull();
+    fillRequired();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Criteria' }));
+    await screen.findByRole('heading', { name: 'Group completion' });
+    fireEvent.click(screen.getByRole('link', { name: 'Edit My Criteria' }));
+    await screen.findByRole('button', { name: 'Submit Criteria' });
+    expect(screen.getByRole('button', { name: 'Save Draft' })).toBeDisabled();
+    expect((await getMyCriteria(code, token))?.status).toBe('SUBMITTED');
+  });
   it('retries loading options and preserves the recovered draft', async () => {
     await saveCriteriaDraft(code, token, criteriaInput);
     server.use(

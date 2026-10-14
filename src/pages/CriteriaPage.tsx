@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { ApiError } from '../api/client';
 import { getContextOptions, saveCriteriaDraft, submitCriteria } from '../api/context';
-import type { ContextOptionsDto, CriteriaInput, ErrorDetail } from '../api/types';
+import type { ContextOptionsDto, ContextStateDto, CriteriaInput, ErrorDetail } from '../api/types';
 import { CriteriaChoiceGroup } from '../components/CriteriaChoiceGroup';
 import { useContextActions } from '../lib/context-actions';
 import {
@@ -80,7 +80,8 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ message: string; version: number } | null>(null);
-  const [lockHint, setLockHint] = useState(false);
+  // State seen when the server answered CRITERIA_LOCKED; any newer recovery replaces it.
+  const [lockedState, setLockedState] = useState<ContextStateDto | null>(null);
   const request = useRef<AbortController | null>(null);
   const focusServerError = useRef(false);
   const form = useRef<HTMLFormElement>(null);
@@ -88,7 +89,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
   const saved = state.myCriteria;
   const input = ctx.localDraft ?? (saved ? toCriteriaInput(saved) : emptyInput);
   const locked =
-    lockHint ||
+    lockedState === state ||
     !['COLLECTING', 'NO_MATCH'].includes(state.round?.phase ?? '') ||
     ctx.error === 'CRITERIA_LOCKED';
   const disabled = locked || Boolean(pending) || ctx.reconnecting || options.phase !== 'ready';
@@ -229,7 +230,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
       } else if (
         ['CRITERIA_LOCKED', 'CONTEXT_NOT_STARTED', 'NOT_IN_CURRENT_ROUND'].includes(code)
       ) {
-        if (code === 'CRITERIA_LOCKED') setLockHint(true);
+        if (code === 'CRITERIA_LOCKED') setLockedState(useContextStore.getState().state);
         actions.reportError(code);
         await actions.refresh();
       } else if (cause instanceof ApiError && code === 'VALIDATION_ERROR') {
@@ -419,7 +420,8 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
               <button
                 type="button"
                 className={buttonClass}
-                disabled={disabled}
+                // Without a local change a PUT would only revoke a submission (§6.5) or store an empty record.
+                disabled={disabled || !ctx.localDraft}
                 onClick={() => void write('draft')}
                 data-testid="criteria-save-draft"
               >
