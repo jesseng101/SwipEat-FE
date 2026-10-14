@@ -5,7 +5,9 @@ export function contextRoute(roomCode: string, state: ContextStateDto, editing =
   const base = `/room/${encodeURIComponent(roomCode)}`;
   if (!state.round || !state.me.inRound) return base;
   if (state.round.phase === 'DECK_READY') return `${base}/deck`;
-  if (editing && ['COLLECTING', 'NO_MATCH'].includes(state.round.phase)) return `${base}/criteria`;
+  // An open edit view may show the read-only form while generation starts.
+  if (editing && ['COLLECTING', 'NO_MATCH', 'GENERATING'].includes(state.round.phase))
+    return `${base}/criteria`;
   if (state.round.phase === 'COLLECTING' && state.myCriteria?.status !== 'SUBMITTED')
     return `${base}/criteria`;
   return `${base}/status`;

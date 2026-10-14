@@ -85,7 +85,14 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
           </button>
         </div>
       )}
-      <Outlet />
+      <Outlet
+        context={{
+          refresh: async () => {
+            await controller.current?.refresh();
+          },
+          reportError: (code: string) => controller.current?.reportError(code),
+        }}
+      />
     </>
   );
 }
