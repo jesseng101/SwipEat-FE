@@ -56,6 +56,34 @@ function start(useMock = false, injected = false) {
 }
 
 describe('context realtime/recovery owner', () => {
+  it('keeps recovery pending until the latest state is available after reconnect', async () => {
+    const { store } = start();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    let resolve!: (value: ReturnType<typeof stateFixture>) => void;
+    vi.mocked(getContextState).mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    );
+    socket.server('disconnect');
+    socket.server('connect');
+    expect(store.getState().reconnecting).toBe(false);
+    expect(store.getState().recovering).toBe(true);
+    resolve(stateFixture());
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+  });
+  it('clears private data immediately on current-round cancellation even if recovery fails', async () => {
+    const { store } = start();
+    await vi.waitFor(() => expect(store.getState().state).not.toBeNull());
+    store.getState().editDraft(criteriaFixture());
+    vi.mocked(getContextState).mockRejectedValue(new Error('Network unavailable'));
+    socket.server('context:cancelled', { roundNo: 1 });
+    expect(store.getState().state?.round).toBeNull();
+    expect(store.getState().localDraft).toBeNull();
+    expect(store.getState().state?.myCriteria).toBeNull();
+    await vi.waitFor(() => expect(store.getState().error).toBe('INTERNAL_ERROR'));
+  });
   it('registers listeners before connecting and recovers on reconnect', async () => {
     const { store } = start();
     await vi.waitFor(() => expect(store.getState().state).not.toBeNull());

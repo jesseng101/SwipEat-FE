@@ -117,6 +117,7 @@ export function watchContext(options: Options) {
     clearTimeout(requestTimer);
     const request = new AbortController();
     controller = request;
+    store.getState().setRecovering(true);
     const stamp = revision;
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -158,7 +159,10 @@ export function watchContext(options: Options) {
       // Promise.all may reject while its sibling request is still pending.
       request.abort();
       clearTimeout(timer);
-      if (controller === request) controller = undefined;
+      if (controller === request) {
+        controller = undefined;
+        if (!stopped && store.getState().scope === scope) store.getState().setRecovering(false);
+      }
     }
   }
   function resync() {
@@ -169,7 +173,7 @@ export function watchContext(options: Options) {
     schema: z.ZodType<T>,
     payload: unknown,
     round: (value: T) => number | undefined,
-    onAccepted?: () => void,
+    onAccepted?: (value: T) => void,
   ) {
     if (!current()) return;
     const parsed = schema.safeParse(payload);
@@ -180,7 +184,7 @@ export function watchContext(options: Options) {
     const incoming = round(parsed.data);
     const active = store.getState().state?.round?.roundNo;
     if (incoming !== undefined && active !== undefined && incoming < active) return;
-    onAccepted?.();
+    onAccepted?.(parsed.data);
     resync();
   }
   const handlers: [keyof ContextServerToClientEvents, (payload: unknown) => void][] = [
@@ -189,7 +193,18 @@ export function watchContext(options: Options) {
       'context:status-changed',
       (p) => accept(contextStatusChangedSchema, p, (v) => v.status.round.roundNo),
     ],
-    ['context:cancelled', (p) => accept(roundEventSchema, p, (v) => v.roundNo)],
+    [
+      'context:cancelled',
+      (p) =>
+        accept(
+          roundEventSchema,
+          p,
+          (v) => v.roundNo,
+          (value) => {
+            store.getState().confirmCancelled(scope, value.roundNo);
+          },
+        ),
+    ],
     // This payload has no roundNo: never apply it directly to the currently displayed round.
     ['criteria:updated', (p) => accept(savedCriteriaResponseSchema, p, () => undefined)],
     [

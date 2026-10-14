@@ -4,6 +4,7 @@ import { AppLayout } from './components/AppLayout';
 import { ContextBoundary } from './components/ContextBoundary';
 import { ContextPage } from './pages/ContextPage';
 import { CriteriaPage } from './pages/CriteriaPage';
+import { GroupStatusPage } from './pages/GroupStatusPage';
 import { CreateRoomPage } from './pages/CreateRoomPage';
 import { HomePage } from './pages/HomePage';
 import { JoinRoomPage } from './pages/JoinRoomPage';
@@ -24,8 +25,8 @@ export const routes: RouteObject[] = [
         element: <ContextBoundary />,
         children: [
           { path: 'criteria', element: <CriteriaPage /> },
-          { path: 'status', element: <ContextPage screen="status" /> },
-          { path: 'deck', element: <ContextPage screen="deck" /> },
+          { path: 'status', element: <GroupStatusPage /> },
+          { path: 'deck', element: <ContextPage /> },
         ],
       },
       { path: '*', element: <NotFoundPage /> },

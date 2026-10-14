@@ -58,9 +58,7 @@ describe('QA E2E Flow: Session Recovery & Direct Navigation (UC-02 / UC-03)', ()
 
     // 2. Hiển thị màn hình lỗi báo phòng đã đầy
     await screen.findByRole('heading', { name: 'Room full' });
-    expect(
-      screen.getByText('This room has reached its participant limit.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('This room has reached its participant limit.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to Home' })).toBeInTheDocument();
   });
 
