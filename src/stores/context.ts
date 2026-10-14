@@ -1,0 +1,72 @@
+import { create } from 'zustand';
+
+import type { ContextStateDto, CriteriaInput, MyCriteriaDto } from '../api/types';
+import { toCriteriaInput } from '../lib/context-validation';
+
+export interface ContextScope {
+  roomCode: string;
+  participantId: string;
+}
+interface ContextStoreState {
+  scope: ContextScope | null;
+  state: ContextStateDto | null;
+  error: string | null;
+  reconnecting: boolean;
+  localDraft: CriteriaInput | null;
+  conflict: MyCriteriaDto | null;
+  activate: (scope: ContextScope) => void;
+  recover: (scope: ContextScope, state: ContextStateDto) => void;
+  editDraft: (draft: CriteriaInput | null) => void;
+  acceptServerCriteria: () => void;
+  setError: (code: string | null) => void;
+  setReconnecting: (value: boolean) => void;
+  reset: () => void;
+}
+const empty = {
+  scope: null,
+  state: null,
+  error: null,
+  reconnecting: false,
+  localDraft: null,
+  conflict: null,
+};
+
+export function createContextStore() {
+  return create<ContextStoreState>((set, get) => ({
+    ...empty,
+    activate: (scope) => set({ ...empty, scope }),
+    recover: (scope, state) => {
+      const current = get();
+      if (current.scope !== scope || state.me.participantId !== scope.participantId) return;
+      const oldRound = current.state?.round?.roundNo;
+      if (oldRound !== undefined && state.round && state.round.roundNo < oldRound) return;
+      const sameRound = oldRound === state.round?.roundNo;
+      const editable =
+        state.me.inRound && ['COLLECTING', 'NO_MATCH'].includes(state.round?.phase ?? '');
+      const oldVersion = current.state?.myCriteria?.version ?? 0;
+      if (
+        sameRound &&
+        state.me.inRound &&
+        current.state?.myCriteria &&
+        (!state.myCriteria || state.myCriteria.version < oldVersion)
+      )
+        state = { ...state, myCriteria: current.state!.myCriteria };
+      const localDraft = sameRound && editable ? current.localDraft : null;
+      const conflict =
+        localDraft && state.myCriteria && state.myCriteria.version > oldVersion
+          ? state.myCriteria
+          : localDraft
+            ? current.conflict
+            : null;
+      set({ state, localDraft, conflict, error: null });
+    },
+    editDraft: (localDraft) =>
+      set({ localDraft: localDraft ? structuredClone(toCriteriaInput(localDraft)) : null }),
+    acceptServerCriteria: () => set({ localDraft: null, conflict: null }),
+    setError: (error) => set({ error }),
+    setReconnecting: (reconnecting) => set({ reconnecting }),
+    reset: () => set(empty),
+  }));
+}
+export type ContextStore = ReturnType<typeof createContextStore>;
+export const useContextStore = createContextStore();

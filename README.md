@@ -574,6 +574,98 @@ git switch -c feature/epic1-<short-name>
 - Open a PR into `dev`. It needs green CI and 1 approval. Keep PRs small (one or two steps).
 - `dev` is merged into `main` and tagged at the end of each sprint.
 
+## Epic 2 foundation (T10)
+
+Contract: `SwipEat-BE/docs/api-contract-epic2.md` v0.4.0, together with
+`docs/place-data-decision.md` and the BA Response of 12 October. The BA response takes
+precedence over conflicting v1.0 task wording.
+
+- `src/api/context.ts`: options, Start, Cancel, own criteria GET/PUT/submit, group status,
+  generate (including Proceed confirmation), state recovery and deck retrieval. Every JSON
+  response is validated; AbortSignal and API error codes are preserved.
+- `src/lib/context-validation.ts`: draft/submit validation. Radius supports only 1/3/5/10/15 km;
+  No Preference is exclusive for cuisines. Empty dietary/allergy arrays are valid.
+- `src/stores/context.ts`: in-memory private state scoped to room and participant. The state
+  contains phase, own criteria, public group status and deck; local edits survive updates from
+  another tab and a conflict can be resolved with `acceptServerCriteria()`. A new round resets
+  criteria versions and local edits. Real criteria are not copied to localStorage.
+- `watchContext()`: validates socket payloads, recovers with GET context/state after events,
+  reconnect and visibility changes, aborts superseded requests, handles session/room termination
+  and enforces the local expiry deadline. A provided `socket` is observed without connecting or
+  disconnecting it; T11 can reuse its Lobby connection. A standalone observer owns its socket.
+- Nested `/room/:roomCode/criteria`, `/status` and `/deck` routes recover before deciding the
+  screen. Explicit `/criteria?edit=true` permits Edit/Review while COLLECTING/NO_MATCH.
+  Waiting participants return to Lobby with `location.state.contextWaitingReason` for T11.
+
+The three new pages are **read-only route shells**. T11 adds the Lobby Start/waiting UI;
+T12–T14 add the interactive criteria, progression and deck/EPIC 3 handoff screens. T10 does
+not complete these screen tasks or replace real BE integration (T17).
+
+### Mock development and verification
+
+Use `VITE_USE_MOCK=true`, restart Vite, and open `http://localhost:5173`. MSW handles REST;
+context changes invalidate observers in the same tab and storage events update other tabs.
+No real Socket.IO connection is opened for mock tokens. Mock data persists under
+`swipeat:mock:context:v1` alongside the existing `swipeat:mock:rooms:v1` snapshot. These
+snapshots contain synthetic test data, including fixture credentials, and exist only in mock mode.
+Web Locks on localhost/HTTPS serialize mock requests across tabs; on insecure LAN HTTP the
+fallback serializes requests within each tab. Real concurrency is enforced by the BE database.
+
+For a development smoke check before T11 exists, run this in the browser console on the FE
+origin (development only):
+
+```js
+const contextApi = await import('/src/api/context.ts');
+const sessionApi = await import('/src/lib/session.ts');
+const roomCode = 'FIVE00';
+const participantToken = 'mock-token-FIVE00-1'; // public mock credential, never a BE token
+const current = await contextApi.startContext(roomCode, participantToken);
+sessionApi.saveSession(roomCode, { participantId: current.me.participantId, participantToken });
+location.assign('/room/FIVE00/criteria');
+```
+
+Expected: the Personal criteria shell restores the round. To exercise progression from the
+console after navigation, re-import `contextApi` as above and submit the first three fixture
+members:
+
+```js
+const contextApi = await import('/src/api/context.ts');
+const input = {
+  radiusKm: 3,
+  budget: 'NO_PREFERENCE',
+  cuisines: ['NO_PREFERENCE'],
+  dietary: [],
+  allergies: [],
+};
+await Promise.all(
+  [1, 2, 3].map((n) => contextApi.submitCriteria('FIVE00', `mock-token-FIVE00-${n}`, input)),
+);
+await contextApi.generateDeck('FIVE00', 'mock-token-FIVE00-1', { proceedWithSubmittedOnly: true });
+```
+
+Expected: the observer moves to Status after submission and Deck after generation. Participants
+4–5 remain room members but wait for the next round; they cannot retrieve the deck. `Cancel`
+works only before generation or after No Match. Open a separate fixture round to check it.
+
+For a fresh independent scenario, remove `swipeat:mock:context:v1` from this site's localStorage,
+reload, and run the setup again. This resets all mock rounds without touching real BE data.
+
+No-match fixture: submit `allergies: ['SESAME']` for one included participant. No fixture can
+accommodate SESAME. Generation returns 422 and retains SUBMITTED criteria; unchanged retries
+are refused. Edit/resubmit that participant with `allergies: []` to permit another generation.
+
+Requests may include `x-swipeat-mock-error: <contract code>` to force errors without changing
+app request shapes. On generation, `GENERATION_FAILED` and `NO_MATCHING_PLACES` also update
+the round phase; other forced codes simulate HTTP failures only. A technical failure preserves
+submitted members and Proceed exclusions for retry. The synthetic 24-place catalog supports
+top-20, fewer-than-20 and zero-place outcomes; it is not the real seed or allergy advice.
+
+Run `npm test`, `npm run lint`, `npm run build` and `npm run format:check` before a PR.
+Tests cover HTTP/auth/wrappers, privacy, partial drafts, same-record multi-tab writes, concurrent
+Start/Generate, Proceed exclusions, Cancel, No Match revision, technical retry, full rooms,
+Host transfer, room closure during generation, stale recovery and terminal routing. Real sockets
+and the catalog still require T17 integration checks.
+
 ## Troubleshooting
 
 - **Blank page or `Invalid environment variables`** – `.env` has a wrong value; copy `.env.example` again.
