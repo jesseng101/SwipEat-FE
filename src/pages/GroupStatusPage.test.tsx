@@ -209,7 +209,7 @@ describe('T13 group completion status', () => {
     );
     expect(bodies).toEqual([{ proceedWithSubmittedOnly: true }]);
     expect(router.state.location.pathname).toBe(`/room/${code}/status`);
-    expect(screen.queryByRole('heading', { name: 'Master Deck' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Master Deck is ready' })).not.toBeInTheDocument();
     expect((await getContextState(code, token())).me.waitingReason).toBe(
       'NOT_SUBMITTED_WHEN_PROCEEDED',
     );
@@ -225,7 +225,7 @@ describe('T13 group completion status', () => {
       }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Generate Master Deck' }));
-    await screen.findByRole('heading', { name: 'Master Deck' });
+    await screen.findByRole('heading', { name: 'Master Deck is ready' });
     expect(bodies).toEqual(['']);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -363,7 +363,7 @@ describe('T13 group completion status', () => {
     } finally {
       release();
     }
-    await screen.findByRole('heading', { name: 'Master Deck' });
+    await screen.findByRole('heading', { name: 'Master Deck is ready' });
   });
   it('shows No Match and prevents unchanged generation while allowing Review and Cancel', async () => {
     await submissions([2, 3]);
@@ -406,7 +406,7 @@ describe('T13 group completion status', () => {
     expect(screen.queryByText('secret SQL')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('group-generate')).toBeEnabled());
     fireEvent.click(screen.getByTestId('group-generate'));
-    await screen.findByRole('heading', { name: 'Master Deck' });
+    await screen.findByRole('heading', { name: 'Master Deck is ready' });
   });
   it('disables progression during reconnect and recovery', async () => {
     await submissions([1, 2, 3, 4, 5]);

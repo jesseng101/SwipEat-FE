@@ -101,6 +101,11 @@ export function watchContext(options: Options) {
   }
   function report(code: string) {
     if (!current()) return;
+    if (
+      code === 'GENERATION_FAILED' &&
+      ['COLLECTING', 'GENERATING'].includes(store.getState().state?.round?.phase ?? '')
+    )
+      failedRound = store.getState().state?.round?.roundNo;
     if (terminal.includes(code)) end(code);
     else store.getState().setError(code);
   }
@@ -214,8 +219,9 @@ export function watchContext(options: Options) {
           roundEventSchema,
           p,
           (v) => v.roundNo,
-          () => {
+          (value) => {
             failedRound = undefined;
+            store.getState().markGenerating(scope, value.roundNo);
           },
         );
       },
@@ -290,16 +296,52 @@ export function watchContext(options: Options) {
   function roomExpired(payload: unknown) {
     roomEnded(payload, 'ROOM_EXPIRED');
   }
+  function mockFeedback() {
+    // Local mock metadata emulates deck:failed; it is never an API response or criteria payload.
+    try {
+      const raw: unknown = JSON.parse(
+        window.localStorage.getItem('swipeat:mock:context:v1') ?? '{}',
+      );
+      const parsed = z
+        .object({
+          [roomCode]: z
+            .object({
+              roundNo: z.number().int().positive(),
+              phase: z.string(),
+              lastFailure: z.literal('GENERATION_FAILED').nullable().optional(),
+            })
+            .optional(),
+        })
+        .safeParse(raw);
+      const round = parsed.success ? parsed.data[roomCode] : undefined;
+      if (!round || !current()) return;
+      const active = store.getState().state?.round?.roundNo;
+      if (active !== undefined && round.roundNo < active) return;
+      if (round.phase === 'GENERATING') {
+        failedRound = undefined;
+        store.getState().markGenerating(scope, round.roundNo);
+      } else if (round.phase === 'COLLECTING' && round.lastFailure === 'GENERATION_FAILED') {
+        failedRound = round.roundNo;
+      }
+    } catch {
+      // Unavailable/malformed mock storage is handled by normal REST recovery.
+    }
+  }
   function invalidated() {
-    if (useMock) resync();
+    if (useMock) {
+      mockFeedback();
+      resync();
+    }
   }
   function storageChanged(event: StorageEvent) {
     if (event.key === null || event.key === `swipeat:session:${roomCode}`) {
       current();
       return;
     }
-    if (useMock && ['swipeat:mock:context:v1', 'swipeat:mock:rooms:v1'].includes(event.key))
+    if (useMock && ['swipeat:mock:context:v1', 'swipeat:mock:rooms:v1'].includes(event.key)) {
+      mockFeedback();
       resync();
+    }
   }
   function visible() {
     if (document.visibilityState === 'visible') {
@@ -321,6 +363,7 @@ export function watchContext(options: Options) {
     socket.on('room:expired', roomExpired);
     if (!options.socket) socket.connect();
   }
+  if (useMock) mockFeedback();
   void refresh();
   return {
     refresh,

@@ -26,6 +26,7 @@ const roundSchema = roundDtoSchema.extend({
   criteria: z.record(z.string(), myCriteriaDtoSchema),
   deck: masterDeckSchema.nullable(),
   noMatchFingerprint: z.string().nullable(),
+  lastFailure: z.literal('GENERATION_FAILED').nullable().optional(),
 });
 const snapshotSchema = z.record(z.string(), roundSchema);
 type MockRound = z.infer<typeof roundSchema>;
@@ -271,6 +272,7 @@ export class MockContextStore {
     round.excluded.push(...pending);
     round.members = round.members.filter((id) => !pending.includes(id));
     round.phase = 'GENERATING';
+    round.lastFailure = null;
     return {
       roundNo: round.roundNo,
       room: lobby.room,
@@ -289,6 +291,7 @@ export class MockContextStore {
       throw new MockApiError('CONTEXT_NOT_STARTED', 409);
     if (failure === 'GENERATION_FAILED') {
       round.phase = 'COLLECTING';
+      round.lastFailure = 'GENERATION_FAILED';
       return { error: failure, status: 503 };
     }
     const deck =

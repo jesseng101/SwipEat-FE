@@ -84,7 +84,7 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
   return (
     <>
       {reconnecting && <p role="status">Reconnecting…</p>}
-      {error && (
+      {error && !(error === 'GENERATION_FAILED' && target.endsWith('/status')) && (
         <div className="space-y-2">
           <p role="alert">{getErrorMessage(error)}</p>
           <button

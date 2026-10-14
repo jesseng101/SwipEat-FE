@@ -24,6 +24,7 @@ interface ContextStoreState {
     sent: CriteriaInput,
   ) => boolean;
   confirmCancelled: (scope: ContextScope, roundNo: number) => void;
+  markGenerating: (scope: ContextScope, roundNo: number) => void;
   editDraft: (draft: CriteriaInput | null) => void;
   acceptServerCriteria: () => void;
   setError: (code: string | null) => void;
@@ -69,6 +70,29 @@ export function createContextStore() {
             ? current.conflict
             : null;
       set({ state, localDraft, conflict, error: null });
+    },
+    markGenerating: (scope, roundNo) => {
+      const current = get();
+      const state = current.state;
+      if (
+        current.scope !== scope ||
+        state?.round?.roundNo !== roundNo ||
+        !['COLLECTING', 'NO_MATCH'].includes(state.round.phase)
+      )
+        return;
+      const round = { ...state.round, phase: 'GENERATING' as const };
+      set({
+        state: {
+          ...state,
+          round,
+          status: state.status
+            ? { ...state.status, round, canGenerate: false, requiresConfirmation: false }
+            : null,
+        },
+        localDraft: null,
+        conflict: null,
+        error: null,
+      });
     },
     confirmCancelled: (scope, roundNo) => {
       const current = get();
