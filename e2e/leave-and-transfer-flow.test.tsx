@@ -90,7 +90,9 @@ describe('QA E2E Flow: Leave and Transfer Host (UC-04)', () => {
 
     // 4. Modal yêu cầu chọn Host mới mở lên
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'Choose the new host' })).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('heading', { name: 'Choose the new host' }),
+    ).toBeInTheDocument();
     const submitBtn = within(dialog).getByRole('button', { name: 'Transfer host and leave' });
     expect(submitBtn).toBeDisabled();
 

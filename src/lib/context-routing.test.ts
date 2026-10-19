@@ -3,6 +3,18 @@ import { criteriaFixture, deckFixture, stateFixture } from '../test/context-fixt
 import { contextRoute } from './context-routing';
 
 describe('context recovery routing', () => {
+  it('allows explicit public Status for an unsubmitted participant but keeps default recovery', () => {
+    const state = stateFixture({ myCriteria: null });
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/criteria');
+    expect(contextRoute('FIVE00', state, false, true)).toBe('/room/FIVE00/status');
+    state.me.inRound = false;
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00');
+    expect(contextRoute('FIVE00', state, false, true)).toBe('/room/FIVE00/status');
+    state.me.role = 'GUEST';
+    expect(contextRoute('FIVE00', state, false, true)).toBe('/room/FIVE00');
+    state.round = null;
+    expect(contextRoute('FIVE00', state, false, true)).toBe('/room/FIVE00');
+  });
   it('routes draft, submitted, generating, No Match and deck states', () => {
     const state = stateFixture();
     expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/criteria');

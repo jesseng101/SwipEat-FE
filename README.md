@@ -597,9 +597,9 @@ precedence over conflicting v1.0 task wording.
   screen. Explicit `/criteria?edit=true` permits Edit/Review while COLLECTING/NO_MATCH.
   Waiting participants return to Lobby with `location.state.contextWaitingReason` for T11.
 
-The criteria route now provides the T12 form described below. Status and deck remain route
-shells until T13–T14; T11 adds the Lobby Start/waiting UI. These tasks do not replace real BE
-integration (T17).
+The criteria route provides T12 and Group Status provides T13, described below. T14 supplies
+the full generation/no-match screens and deck/Epic 3 handoff; T11 adds the Lobby Start/waiting
+UI. These tasks do not replace real BE integration (T17).
 
 ### Mock development and verification
 
@@ -711,7 +711,7 @@ npm run dev
 4. Open the same criteria edit link in a second tab. Make unsaved changes in the first tab, then
    Save Draft in the second: the first tab keeps its input and offers conflict resolution.
 5. Use the T10 No Match scenario to reach Review My Criteria. Revise the submitted constraint,
-   observe the round reopening, then submit again. Generation controls remain a T13/T14 task.
+   observe the round reopening, then submit again. Group progression is described under T13.
 6. Check at 375 px and desktop widths: choices wrap without horizontal overflow. Tab reaches
    each group; arrows change a radio selection and Space toggles a checkbox. On missing fields,
    Submit focuses the first invalid group.
@@ -719,6 +719,66 @@ npm run dev
 Component tests cover AC-02.1–02.6, saved-draft restore, server field errors, double submission,
 cross-tab conflicts, stale save acknowledgments, No Match revision, reconnect/lock handling and
 room expiry. Real Epic 2 REST/socket integration and physical-device QA remain T17/QA work.
+
+## Group Completion Status (T13)
+
+`/room/:roomCode/status` shows current-round participants, submitted/pending counts and
+Host actions. Not Started / In Progress / Submitted and Reconnecting are separate badges;
+no participant's criteria values or preference scores appear in the list.
+
+- Uses the T10 observer for automatic updates after submit/edit, leave, grace expiry and Host
+  transfer. A submitted participant in grace still counts. Host controls follow `me.role`;
+  Guests see the waiting message and their own Edit link.
+- Readiness comes from `canGenerate`, `requiresConfirmation` and `blockingReason`. With at least
+  three submitted participants the Host can Proceed even if some are pending. A native dialog
+  explains that pending participants stay in the room but leave this round, including the Host
+  if the Host has not submitted. Only confirmation sends `proceedWithSubmittedOnly: true`.
+  With everybody submitted, Generate sends no confirmation body.
+- Cancel Round requires confirmation in COLLECTING / NO_MATCH, including when fewer than three
+  participants remain. Success (204 or CONTEXT_NOT_STARTED) clears round data and returns to
+  Lobby without clearing the session or calling Leave. A matching `context:cancelled` event
+  clears private round data immediately, before recovery, on other tabs too.
+- Group changes invalidate an open confirmation. Requests guard double clicks; progression is
+  disabled while reconnecting, recovering, already generating, or unable to recover current
+  state. The BE still revalidates permission/readiness and enforces atomic generation.
+- **View Group Status** from Criteria uses `/status?view=true`, allowing unsubmitted members to
+  inspect progress and an unsubmitted Host to Proceed. Default refresh/deep-link recovery is
+  unchanged: unsubmitted members return to Criteria, waiting members return to Lobby. A Host
+  explicitly viewing public Status can keep managing the round after being excluded by Proceed;
+  this never grants criteria/deck membership. Included members still go to the deck when ready.
+- The small Cancel/Generate mock guard-order mismatch noted in PR #13 is fixed: a missing round
+  precedes NOT_HOST. A room Host need not be an included round member for Host actions.
+
+**Contract clarification for T17:** §6.8 currently defines every successful Generate response as
+`{ deck: MasterDeckDto }`, even if the requesting Host has not submitted and is excluded by
+Proceed. This conflicts with the BA §16 restriction of decks to included round participants.
+T13 does not store/render the Generate response; it recovers membership and displays only public
+status for an excluded Host. That UI guard does not redact the HTTP response. T01/BE must settle
+the excluded-Host response before integration; no response shape is changed in this FE task.
+
+### Run and check Group Status with mocks
+
+Use `VITE_USE_MOCK=true` and the T10 console fixture setup. Navigate from the Criteria form with
+**View Group Status**, or open `/room/FIVE00/status?view=true` after saving the mock session.
+
+1. With fewer than three submissions, Generate is disabled with its reason. Save/submit criteria
+   for fixture participants in the console and observe live badge/count updates without reload.
+2. Submit members 1–3 only: Proceed opens a warning for the two pending members. Keep Collecting
+   or Escape closes it without an API mutation. Confirm to generate for submitted members only.
+3. To test an unsubmitted Host, submit members 2, 3 and 5 instead. Member 5 is in grace but their
+   submission counts. Proceed warns that the Host will wait too; the Host receives no deck.
+4. Open Proceed, then change another member's submission in the console. Confirmation becomes
+   disabled until the Host reviews the updated group and opens a fresh warning.
+5. On an independent round, Cancel and confirm: all open same-session tabs return to Lobby,
+   with the existing session and room membership retained. Test with fewer than three members
+   and in No Match too. Generation and finalized decks prohibit Cancel.
+6. Verify Guest controls, Host transfer and the 10-person FULL00 fixture. At 375 px the list and
+   dialogs wrap without horizontal overflow. Dialog focus is trapped, starts on Keep Collecting
+   and returns to its trigger on dismissal; Escape is blocked during a pending request.
+
+Use localhost/HTTPS for cross-tab mock locking. The mock catalog and presence fixtures do not
+replace real Socket.IO/grace-period verification (T17). T11 still owns the shared Lobby socket
+and waiting/Start entry; T14/T15 complete generation screens and broader recovery flows.
 
 ## Troubleshooting
 

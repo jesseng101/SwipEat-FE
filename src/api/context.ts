@@ -48,7 +48,7 @@ export function cancelContext(
   token: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  // Preserve CONTEXT_NOT_STARTED so the UI can treat an already-cancelled round as success.
+  // The caller must treat CONTEXT_NOT_STARTED as success (already cancelled), then clear/recover the round.
   return apiRequest<void>(`${roomPath(roomCode)}/context/cancel`, {
     method: 'POST',
     token,

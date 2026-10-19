@@ -40,6 +40,17 @@ async function ready(allergy = false, roomCode = code) {
 }
 
 describe('Epic 2 mock HTTP flows', () => {
+  it('checks missing round before Host authority for Cancel and Generate (review #13)', async () => {
+    await expect(cancelContext(code, token(2))).rejects.toMatchObject({
+      code: 'CONTEXT_NOT_STARTED',
+    });
+    await expect(generateDeck(code, token(2))).rejects.toMatchObject({
+      code: 'CONTEXT_NOT_STARTED',
+    });
+    await startContext(code, host);
+    await expect(cancelContext(code, token(2))).rejects.toMatchObject({ code: 'NOT_HOST' });
+    await expect(generateDeck(code, token(2))).rejects.toMatchObject({ code: 'NOT_HOST' });
+  });
   it('keeps phase checks ahead of body parsing and rolls back oversized Start requests', async () => {
     const oversized = await fetch(`${env.apiUrl}/api/v1/rooms/${code}/context/start`, {
       method: 'POST',

@@ -105,7 +105,15 @@ export class MockContextStore {
       throw error;
     }
   }
-  access(input: string, token: string | null, member = false, host = false, editable = false) {
+  // Host actions require a round but do not require the Host to be included in it.
+  access(
+    input: string,
+    token: string | null,
+    member = false,
+    host = false,
+    editable = false,
+    needsRound = member,
+  ) {
     const parsed = roomCodeSchema.safeParse(input);
     if (!parsed.success) throw new MockApiError('INVALID_ROOM_CODE', 400);
     const code = parsed.data;
@@ -119,7 +127,7 @@ export class MockContextStore {
       round.members = round.members.filter((id) => ids.has(id));
       for (const id of Object.keys(round.criteria)) if (!ids.has(id)) delete round.criteria[id];
     }
-    if (member && !round) throw new MockApiError('CONTEXT_NOT_STARTED', 409);
+    if (needsRound && !round) throw new MockApiError('CONTEXT_NOT_STARTED', 409);
     if (member && !round!.members.includes(me.participantId))
       throw new MockApiError('NOT_IN_CURRENT_ROUND', 403);
     if (host && me.role !== 'HOST') throw new MockApiError('NOT_HOST', 403);
@@ -203,7 +211,7 @@ export class MockContextStore {
     return { created: true, state: this.state(code, token) };
   }
   cancel(code: string, token: string | null) {
-    const { round } = this.access(code, token, false, true, true);
+    const { round } = this.access(code, token, false, true, true, true);
     if (!round) throw new MockApiError('CONTEXT_NOT_STARTED', 409);
     round.phase = 'CANCELLED';
     round.criteria = {};
@@ -244,7 +252,7 @@ export class MockContextStore {
     body: unknown,
     readRequest?: () => Promise<unknown>,
   ): Promise<{ existing: MasterDeck } | MockGeneration> {
-    const { round, lobby } = this.access(code, token, false, true);
+    const { round, lobby } = this.access(code, token, false, true, false, true);
     if (!round) throw new MockApiError('CONTEXT_NOT_STARTED', 409);
     if (round.phase === 'DECK_READY') return { existing: round.deck! };
     if (round.phase === 'GENERATING') throw new MockApiError('GENERATION_IN_PROGRESS', 409);

@@ -452,14 +452,16 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
           Waiting for a connection before saving. Your unsaved changes are kept on this page.
         </p>
       )}
-      {(locked || saved?.status === 'SUBMITTED' || state.round?.phase === 'NO_MATCH') && (
+      {
         <Link
-          to={`/room/${scope.roomCode}/status`}
+          to={`/room/${scope.roomCode}/status?view=true`}
           className="inline-flex min-h-12 items-center justify-center rounded-xl border border-line px-4 text-sm font-semibold text-accent-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
         >
-          Back to Group Status
+          {locked || saved?.status === 'SUBMITTED' || state.round?.phase === 'NO_MATCH'
+            ? 'Back to Group Status'
+            : 'View Group Status'}
         </Link>
-      )}
+      }
     </section>
   );
 }

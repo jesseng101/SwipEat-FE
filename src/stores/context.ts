@@ -12,6 +12,7 @@ interface ContextStoreState {
   state: ContextStateDto | null;
   error: string | null;
   reconnecting: boolean;
+  recovering: boolean;
   localDraft: CriteriaInput | null;
   conflict: MyCriteriaDto | null;
   activate: (scope: ContextScope) => void;
@@ -22,10 +23,12 @@ interface ContextStoreState {
     criteria: MyCriteriaDto,
     sent: CriteriaInput,
   ) => boolean;
+  confirmCancelled: (scope: ContextScope, roundNo: number) => void;
   editDraft: (draft: CriteriaInput | null) => void;
   acceptServerCriteria: () => void;
   setError: (code: string | null) => void;
   setReconnecting: (value: boolean) => void;
+  setRecovering: (value: boolean) => void;
   reset: () => void;
 }
 const empty = {
@@ -33,6 +36,7 @@ const empty = {
   state: null,
   error: null,
   reconnecting: false,
+  recovering: false,
   localDraft: null,
   conflict: null,
 };
@@ -66,6 +70,22 @@ export function createContextStore() {
             : null;
       set({ state, localDraft, conflict, error: null });
     },
+    confirmCancelled: (scope, roundNo) => {
+      const current = get();
+      if (current.scope !== scope || current.state?.round?.roundNo !== roundNo) return;
+      set({
+        state: {
+          round: null,
+          me: { ...current.state.me, inRound: false, waitingReason: null },
+          status: null,
+          myCriteria: null,
+          deck: null,
+        },
+        localDraft: null,
+        conflict: null,
+        error: null,
+      });
+    },
     confirmCriteria: (scope, roundNo, criteria, sent) => {
       const current = get();
       const state = current.state;
@@ -97,6 +117,7 @@ export function createContextStore() {
     acceptServerCriteria: () => set({ localDraft: null, conflict: null }),
     setError: (error) => set({ error }),
     setReconnecting: (reconnecting) => set({ reconnecting }),
+    setRecovering: (recovering) => set({ recovering }),
     reset: () => set(empty),
   }));
 }

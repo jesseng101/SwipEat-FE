@@ -87,7 +87,6 @@ export const contextHandlers = [
       request,
       () =>
         mockContextStore.run(async () => {
-          mockContextStore.access(code, token, false, true);
           const result = await mockContextStore.beginGenerate(code, token, undefined, () =>
             readBody(request),
           );

@@ -61,14 +61,25 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
     ) : (
       <p role="status">Loading your round…</p>
     );
-  const target = contextRoute(
-    roomCode,
-    state,
-    new URLSearchParams(location.search).get('edit') === 'true',
-  );
+  const params = new URLSearchParams(location.search);
+  const editing = params.get('edit') === 'true';
+  const viewingStatus = location.pathname.endsWith('/status') && params.get('view') === 'true';
+  const target = contextRoute(roomCode, state, editing, viewingStatus);
   if (location.pathname !== target)
     return (
-      <Navigate to={target} replace state={{ contextWaitingReason: state.me.waitingReason }} />
+      <Navigate
+        to={{
+          pathname: target,
+          search:
+            target.endsWith('/status') && viewingStatus
+              ? '?view=true'
+              : target.endsWith('/criteria') && editing
+                ? '?edit=true'
+                : '',
+        }}
+        replace
+        state={{ contextWaitingReason: state.me.waitingReason }}
+      />
     );
   return (
     <>

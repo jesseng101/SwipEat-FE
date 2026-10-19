@@ -53,9 +53,7 @@ describe('UI Component: ReferencePointPicker', () => {
 
   it('tự động reset giá trị chọn (onChange(null)) khi người dùng gõ vào ô tìm kiếm', () => {
     const onChange = vi.fn();
-    render(
-      <ReferencePointPicker value={presetPlaces[0]!} onChange={onChange} disabled={false} />,
-    );
+    render(<ReferencePointPicker value={presetPlaces[0]!} onChange={onChange} disabled={false} />);
 
     const searchInput = screen.getByRole('searchbox');
     fireEvent.change(searchInput, { target: { value: 'Bách Khoa' } });
