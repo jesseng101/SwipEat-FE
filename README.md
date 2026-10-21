@@ -597,8 +597,8 @@ precedence over conflicting v1.0 task wording.
   screen. Explicit `/criteria?edit=true` permits Edit/Review while COLLECTING/NO_MATCH.
   Waiting participants return to Lobby with `location.state.contextWaitingReason` for T11.
 
-The criteria route provides T12 and Group Status provides T13, described below. T14 supplies
-the full generation/no-match screens and deck/Epic 3 handoff; T11 adds the Lobby Start/waiting
+The criteria route provides T12, Group Status provides T13, and T14 supplies generation/no-match
+screens and the deck handoff, described below; T11 adds the Lobby Start/waiting
 UI. These tasks do not replace real BE integration (T17).
 
 ### Mock development and verification
@@ -778,7 +778,111 @@ Use `VITE_USE_MOCK=true` and the T10 console fixture setup. Navigate from the Cr
 
 Use localhost/HTTPS for cross-tab mock locking. The mock catalog and presence fixtures do not
 replace real Socket.IO/grace-period verification (T17). T11 still owns the shared Lobby socket
-and waiting/Start entry; T14/T15 complete generation screens and broader recovery flows.
+and waiting/Start entry; T15 completes broader recovery flows.
+
+## Generation, Deck Ready and No Match (T14)
+
+T14 uses the prototype references **E2-08 Generating Master Deck**, **E2-09 Master Deck ready**
+and **E2-10 No matching places**, with BA response §§14–16 and contract v0.4.0 taking precedence
+over older prototype behavior.
+
+- `/room/:roomCode/status` shows generation feedback for included members and an explicitly
+  viewing room Host. Generation locks criteria and progression controls. A current-round
+  `deck:generating` event locks the UI immediately while authoritative REST recovery is pending.
+  The spinner respects reduced-motion preferences. The processing explanation does not claim
+  per-step completion or display invented percentages: the contract only supplies round phases.
+- Successful recovery automatically opens `/room/:roomCode/deck` for included round members.
+  The ready screen displays the actual eligible count (1–20), the same-deck/same-order notice,
+  and an accessible expandable list preserving server ids, names and rank order. No preference
+  scores or individual criteria appear. Waiting/excluded members cannot render the deck.
+- The deck route is the **Epic 2 handoff placeholder** specified in contract §6.9/§9. It does
+  not implement Epic 3 swipe/vote controls or invent an Epic 3 API/route. There is no mandatory
+  Continue click or automatic timer. Actual navigation into a future evaluation module must be
+  connected when that module and its route exist.
+- No Match retains submitted criteria, explains that mandatory constraints were not relaxed,
+  offers **Review My Criteria**, and shows live public group status. Unchanged input stays
+  blocked. A saved edit reopens COLLECTING; changed submissions and server readiness determine
+  retry availability, including the existing Proceed confirmation when allowed. Unedited
+  participants do not have to resubmit. Cancel remains available to the Host where permitted.
+- Technical generation failure is a separate safe, retryable message: no partial deck is shown,
+  submissions are retained, and only a current Host with recovered readiness can retry.
+  Duplicate clicks remain guarded by T13. Generation failure feedback survives recovery within
+  the active observer and clears when a new generation starts or the round changes.
+- Mock storage has a private `lastFailure` development marker to emulate `deck:failed` across
+  tabs and after reload. It is not an API/socket field. Real recovery has no persisted failure
+  field in v0.4.0; a newly loaded real client restores COLLECTING/readiness, while clients that
+  received `deck:failed` retain the failure notice. No request/response/event shape changed.
+
+### Run and check T14 with mocks
+
+Use `VITE_USE_MOCK=true`, restart Vite, and use the T10 fixture/session setup above. Submit all
+five FIVE00 fixture participants to test ordinary generation without the Proceed dialog:
+
+```js
+const contextApi = await import('/src/api/context.ts');
+const input = {
+  radiusKm: 3,
+  budget: 'NO_PREFERENCE',
+  cuisines: ['NO_PREFERENCE'],
+  dietary: [],
+  allergies: [],
+};
+await Promise.all(
+  [1, 2, 3, 4, 5].map((n) => contextApi.submitCriteria('FIVE00', `mock-token-FIVE00-${n}`, input)),
+);
+```
+
+1. Open `/room/FIVE00/status?view=true` in two tabs with the same fixture session and click
+   Generate. Both tabs should automatically reach the ready deck with the same ordered ids.
+   Refresh: the saved deck is restored. Use the keyboard to open **View eligible places**.
+2. For a smaller deck, on a fresh round submit `dietary: ['HALAL']` for one member and the
+   default input for the rest. The synthetic fixture yields six eligible places; the heading
+   must show six rather than a hard-coded 20. These are mock data, not the T03 seed catalog.
+3. For No Match, on a fresh round submit `allergies: ['SESAME']` for one included member.
+   Generate: No Match, no deck, unchanged retries blocked. Review restores your own criteria.
+   Save/edit and resubmit that member with `allergies: []`; status updates live and generation
+   becomes available according to readiness. Guests see Review but no Host actions.
+4. On a fresh submitted round, simulate a technical failure in the console (development only):
+
+   ```js
+   const { env } = await import('/src/config/env.ts');
+   await fetch(`${env.apiUrl}/api/v1/rooms/FIVE00/deck/generate`, {
+     method: 'POST',
+     headers: {
+       Authorization: 'Bearer mock-token-FIVE00-1',
+       'x-swipeat-mock-error': 'GENERATION_FAILED',
+     },
+   });
+   ```
+
+   Both tabs show the failure message while retaining submissions. Retry as Host: one deck is
+   created and the error clears. A Guest sees the failure/waiting message without a retry action.
+
+5. To inspect Generating slowly, use the console on a fresh submitted round. This pauses only
+   the synthetic mock transaction; it is not a production endpoint:
+
+   ```js
+   const { mockRoomStore } = await import('/src/mocks/room-store.ts');
+   const { mockContextStore } = await import('/src/mocks/context-store.ts');
+   const job = await mockRoomStore.run(() =>
+     mockContextStore.run(() =>
+       mockContextStore.beginGenerate('FIVE00', 'mock-token-FIVE00-1', {}),
+     ),
+   );
+   // Inspect locked controls / reduced-motion behavior, then complete the mock job:
+   await mockRoomStore.run(() =>
+     mockContextStore.run(() => mockContextStore.finishGenerate('FIVE00', job)),
+   );
+   ```
+
+6. Check 375 px and desktop layouts, refresh/deep links, room expiry/closure during generation,
+   and the T13 excluded-Host case. The Generate-response permission clarification in T13 still
+   needs Thy/BE resolution before T17; hiding the deck does not redact an HTTP response.
+
+Automated coverage includes AC-05.5 and AC-06.1–06.3, actual deck sizes, Host/Guest permissions,
+immediate socket locking, failure recovery, duplicate retry clicks, ordered shared decks,
+late/excluded membership and terminal screens. T17 still verifies real BE/socket behavior;
+physical-device QA and the future Epic 3 evaluation module are not completed by mock checks.
 
 ## Troubleshooting
 

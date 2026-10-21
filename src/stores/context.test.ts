@@ -4,6 +4,22 @@ import { criteriaInput, criteriaFixture, stateFixture } from '../test/context-fi
 import { createContextStore } from './context';
 
 describe('private context store', () => {
+  it('locks only the matching owner and round, without reverting a finalized deck', () => {
+    const store = createContextStore();
+    const scope = { roomCode: 'FIVE00', participantId: stateFixture().me.participantId };
+    store.getState().activate(scope);
+    store.getState().recover(scope, stateFixture());
+    store.getState().markGenerating({ ...scope }, 1);
+    store.getState().markGenerating(scope, 2);
+    expect(store.getState().state?.round?.phase).toBe('COLLECTING');
+    store.getState().markGenerating(scope, 1);
+    expect(store.getState().state?.round?.phase).toBe('GENERATING');
+    const ready = stateFixture();
+    ready.round!.phase = 'DECK_READY';
+    store.getState().recover(scope, ready);
+    store.getState().markGenerating(scope, 1);
+    expect(store.getState().state?.round?.phase).toBe('DECK_READY');
+  });
   it('clears cancelled criteria immediately and ignores cancellation of another round', () => {
     const store = createContextStore();
     const scope = { roomCode: 'FIVE00', participantId: stateFixture().me.participantId };

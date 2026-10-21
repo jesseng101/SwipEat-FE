@@ -56,6 +56,43 @@ function start(useMock = false, injected = false) {
 }
 
 describe('context realtime/recovery owner', () => {
+  it('locks the current form immediately on generating while recovery is pending', async () => {
+    const { store } = start();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    store.getState().editDraft({ ...criteriaFixture(), radiusKm: 5 });
+    let resolve!: (state: ReturnType<typeof stateFixture>) => void;
+    vi.mocked(getContextState).mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    );
+    socket.server('deck:generating', { roundNo: 1 });
+    expect(store.getState().state?.round?.phase).toBe('GENERATING');
+    expect(store.getState().state?.status?.canGenerate).toBe(false);
+    expect(store.getState().localDraft).toBeNull();
+    expect(store.getState().recovering).toBe(true);
+    const generating = stateFixture();
+    generating.round!.phase = 'GENERATING';
+    generating.status!.round = generating.round!;
+    resolve(generating);
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+  });
+  it('retains HTTP generation failure feedback through recovery and clears it on the next attempt', async () => {
+    const { store, connection } = start();
+    await connection.refresh();
+    connection.reportError('GENERATION_FAILED');
+    await connection.refresh();
+    expect(store.getState().error).toBe('GENERATION_FAILED');
+    const generating = stateFixture();
+    generating.round!.phase = 'GENERATING';
+    generating.status!.round = generating.round!;
+    vi.mocked(getContextState).mockResolvedValue(generating);
+    socket.server('deck:generating', { roundNo: 1 });
+    expect(store.getState().error).toBeNull();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    expect(store.getState().error).toBeNull();
+  });
   it('keeps recovery pending until the latest state is available after reconnect', async () => {
     const { store } = start();
     await vi.waitFor(() => expect(store.getState().recovering).toBe(false));

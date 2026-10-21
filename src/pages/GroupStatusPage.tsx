@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { cancelContext, generateDeck } from '../api/context';
 import type { ContextStateDto } from '../api/types';
+import { GenerationFeedback } from '../components/GenerationFeedback';
 import { RoundActionDialog } from '../components/RoundActionDialog';
 import { useContextActions } from '../lib/context-actions';
 import { getErrorMessage } from '../lib/errors';
@@ -42,6 +43,7 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
   const state = ctx.state!;
   const status = state.status!;
   const phase = state.round!.phase;
+  const generationFailed = phase === 'COLLECTING' && ctx.error === 'GENERATION_FAILED';
   const host = state.me.role === 'HOST';
   const editable = phase === 'COLLECTING' || phase === 'NO_MATCH';
   const recoveryFailed =
@@ -155,6 +157,7 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
         actions.reportError(code);
       else {
         setError(code);
+        if (code === 'GENERATION_FAILED') actions.reportError(code);
         await actions.refresh();
       }
     } finally {
@@ -165,6 +168,45 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
       }
     }
   }
+
+  if (phase === 'GENERATING')
+    return (
+      <section
+        aria-labelledby="generation-title"
+        className="flex min-w-0 flex-1 flex-col gap-5"
+        data-testid="group-status-page"
+      >
+        <p className="text-xs font-semibold tracking-wider text-muted">
+          ROOM {scope.roomCode} · ROUND {roundNo}
+        </p>
+        <h1 id="generation-title" className="text-2xl font-extrabold tracking-tight">
+          Generating Master Deck
+        </h1>
+        {!state.me.inRound && (
+          <p className="text-sm text-muted">
+            You are waiting for the next round. Only public generation status is shown here.
+          </p>
+        )}
+        <GenerationFeedback kind="generating" />
+        <div className="mt-auto space-y-3 pt-6">
+          {host && (
+            <button
+              type="button"
+              disabled
+              className={`${buttonClass} w-full bg-brand-100`}
+              data-testid="group-generate"
+            >
+              Generating…
+            </button>
+          )}
+          {state.me.inRound && (
+            <button type="button" disabled className={`${buttonClass} w-full`}>
+              Edit My Criteria
+            </button>
+          )}
+        </div>
+      </section>
+    );
 
   return (
     <section
@@ -179,7 +221,7 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
         <h1 id="group-title" className="text-2xl font-extrabold tracking-tight">
           {phase === 'NO_MATCH'
             ? 'No matching places'
-            : phase === 'GENERATING' || pending === 'generate'
+            : pending === 'generate'
               ? 'Preparing places'
               : 'Group completion'}
         </h1>
@@ -187,6 +229,8 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
           Everyone can see completion status. Your personal choices remain private.
         </p>
       </header>
+      {phase === 'NO_MATCH' && <GenerationFeedback kind="no-match" />}
+      {generationFailed && <GenerationFeedback kind="failed" />}
       {!state.me.inRound && (
         <p className="rounded-xl border border-line bg-field p-4 text-sm">
           You are waiting for the next round. Only public group status is shown here.
@@ -209,9 +253,9 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
         {status.participants.map((person) => (
           <li
             key={person.participantId}
-            className="flex min-w-0 flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between"
+            className="flex min-w-0 items-center justify-between gap-3 py-4"
           >
-            <p className="min-w-0 font-semibold break-words">
+            <p className="min-w-0 flex-1 font-semibold break-words">
               {person.nickname}
               {person.participantId === state.me.participantId && (
                 <span className="text-sm font-normal text-muted"> (you)</span>
@@ -222,7 +266,7 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
                 </span>
               )}
             </p>
-            <div className="flex shrink-0 flex-wrap gap-2 text-xs font-semibold">
+            <div className="flex max-w-[60%] shrink-0 flex-wrap justify-end gap-2 text-xs font-semibold">
               <span
                 className={`rounded-full px-2 py-1 ${person.criteriaStatus === 'SUBMITTED' ? 'bg-accent-50 text-accent-700' : 'bg-field text-muted'}`}
               >
@@ -248,14 +292,14 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
       >
         {blockingMessage}
       </p>
-      {phase === 'NO_MATCH' && (
-        <p className="text-sm text-muted">Mandatory constraints were not relaxed.</p>
-      )}
-      {error && error !== ctx.error && (
-        <p role="alert" className="text-sm text-danger-600">
-          {getErrorMessage(error)}
-        </p>
-      )}
+      {error &&
+        error !== ctx.error &&
+        error !== 'GENERATION_FAILED' &&
+        error !== 'NO_MATCHING_PLACES' && (
+          <p role="alert" className="text-sm text-danger-600">
+            {getErrorMessage(error)}
+          </p>
+        )}
       {pending && (
         <p role="status">
           {pending === 'cancel' ? 'Cancelling this round…' : 'Generating places…'}
@@ -278,7 +322,9 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
           >
             {status.requiresConfirmation
               ? 'Proceed with Submitted Participants'
-              : 'Generate Master Deck'}
+              : phase === 'NO_MATCH' || generationFailed
+                ? 'Retry Master Deck generation'
+                : 'Generate Master Deck'}
           </button>
           <button
             type="button"

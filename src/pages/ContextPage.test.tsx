@@ -72,7 +72,9 @@ describe('Epic 2 recovery route shells', () => {
     );
     await generateDeck(code, token, { proceedWithSubmittedOnly: true });
     const router = renderAt('/room/FIVE00/status');
-    expect(await screen.findByRole('heading', { name: 'Master Deck' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Master Deck is ready' }),
+    ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/room/FIVE00/deck');
   });
   it('shows a terminal message without automatically redirecting Home', async () => {
