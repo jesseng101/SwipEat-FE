@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { ApiError } from '../api/client';
+import { contextStartedSchema, roundEventSchema } from '../api/context-schemas';
 import { getLobby } from '../api/rooms';
 import { lobbyStateDtoSchema } from '../api/schemas';
-import type { LobbyStateDto } from '../api/types';
+import type { ContextStatusDto, LobbyStateDto } from '../api/types';
 import { getSession } from './session';
 import type { StoredSession } from './session';
 import { connectLobby } from './socket';
@@ -20,6 +21,8 @@ interface Options {
   onSessionEnded: () => void;
   onReconnecting: (reconnecting: boolean) => void;
   onNotice: (notice: { message: string } | { code: string }) => void;
+  onContextStarted?: (payload: { status: ContextStatusDto }) => void;
+  onContextCancelled?: (payload: { roundNo: number }) => void;
 }
 
 function eventMessage(state: LobbyStateDto): string | undefined {
@@ -47,7 +50,17 @@ function eventMessage(state: LobbyStateDto): string | undefined {
 
 /** One connection per mounted Lobby, with late-response guards and explicit cleanup. */
 export function watchLobby(options: Options): () => void {
-  const { roomCode, session, onState, onError, onSessionEnded, onReconnecting, onNotice } = options;
+  const {
+    roomCode,
+    session,
+    onState,
+    onError,
+    onSessionEnded,
+    onReconnecting,
+    onNotice,
+    onContextStarted,
+    onContextCancelled,
+  } = options;
   const socket = connectLobby(session.participantToken);
   let stopped = false;
   let revision = 0;
@@ -73,6 +86,8 @@ export function watchLobby(options: Options): () => void {
     socket.off('session:ended', sessionEnded);
     socket.off('room:closed', roomClosed);
     socket.off('room:expired', roomExpired);
+    socket.off('context:started', contextStarted);
+    socket.off('context:cancelled', contextCancelled);
     socket.disconnect();
   }
   function fail(code: string) {
@@ -250,6 +265,25 @@ export function watchLobby(options: Options): () => void {
     if (document.visibilityState === 'visible') sync();
   }
 
+  function contextStarted(payload: unknown) {
+    if (!current()) return;
+    const parsed = contextStartedSchema.safeParse(payload);
+    if (!parsed.success) {
+      onNotice({ code: 'INVALID_RESPONSE' });
+      return;
+    }
+    onContextStarted?.(parsed.data);
+  }
+  function contextCancelled(payload: unknown) {
+    if (!current()) return;
+    const parsed = roundEventSchema.safeParse(payload);
+    if (!parsed.success) {
+      onNotice({ code: 'INVALID_RESPONSE' });
+      return;
+    }
+    onContextCancelled?.(parsed.data);
+  }
+
   socket.on('connect', connected);
   socket.on('disconnect', disconnected);
   socket.on('connect_error', connectionError);
@@ -257,6 +291,8 @@ export function watchLobby(options: Options): () => void {
   socket.on('session:ended', sessionEnded);
   socket.on('room:closed', roomClosed);
   socket.on('room:expired', roomExpired);
+  socket.on('context:started', contextStarted);
+  socket.on('context:cancelled', contextCancelled);
   document.addEventListener('visibilitychange', visible);
   // No banner for the first connection: nothing was lost yet. connect_error still shows it.
   socket.connect();
