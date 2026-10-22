@@ -90,7 +90,8 @@ export const contextHandlers = [
           const result = await mockContextStore.beginGenerate(code, token, undefined, () =>
             readBody(request),
           );
-          if ('existing' in result) return HttpResponse.json({ deck: result.existing });
+          if ('existing' in result)
+            return HttpResponse.json({ deck: mockContextStore.state(code, token).deck });
           job = result;
           return new HttpResponse(null, { status: 202 });
         }),
@@ -107,7 +108,7 @@ export const contextHandlers = [
         mockContextStore.run(() => {
           const result = mockContextStore.finishGenerate(code, activeJob, failure);
           return 'deck' in result
-            ? HttpResponse.json({ deck: result.deck }, { status: 201 })
+            ? HttpResponse.json({ deck: mockContextStore.state(code, token).deck }, { status: 201 })
             : HttpResponse.json(
                 { error: { code: result.error, message: 'Could not prepare places.' } },
                 { status: result.status },

@@ -576,7 +576,7 @@ git switch -c feature/epic1-<short-name>
 
 ## Epic 2 foundation (T10)
 
-Contract: `SwipEat-BE/docs/api-contract-epic2.md` v0.4.0, together with
+Contract: `SwipEat-BE/docs/api-contract-epic2.md` v0.4.2, together with
 `docs/place-data-decision.md` and the BA Response of 12 October. The BA response takes
 precedence over conflicting v1.0 task wording.
 
@@ -749,12 +749,13 @@ no participant's criteria values or preference scores appear in the list.
 - The small Cancel/Generate mock guard-order mismatch noted in PR #13 is fixed: a missing round
   precedes NOT_HOST. A room Host need not be an included round member for Host actions.
 
-**Contract clarification for T17:** §6.8 currently defines every successful Generate response as
-`{ deck: MasterDeckDto }`, even if the requesting Host has not submitted and is excluded by
-Proceed. This conflicts with the BA §16 restriction of decks to included round participants.
-T13 does not store/render the Generate response; it recovers membership and displays only public
-status for an excluded Host. That UI guard does not redact the HTTP response. T01/BE must settle
-the excluded-Host response before integration; no response shape is changed in this FE task.
+**Host permissions (contract v0.4.2 §3.4 / §6.8):** Generate/Proceed and Cancel follow the
+current room role, independently of round membership. Generate returns `{ deck: null }` to a
+Host outside the round, including a Host excluded by Proceed. The FE accepts that success and
+recovers public status; it never treats a null Generate deck as an error or as a private deck.
+`GET /deck` and `deck:ready` still require a real deck and included round membership. Stateful
+mocks redact both new (201) and existing (200) Generate responses for excluded/late Hosts.
+T17 must verify these permissions and response bodies against the real BE.
 
 ### Run and check Group Status with mocks
 
@@ -783,7 +784,7 @@ and waiting/Start entry; T15 completes broader recovery flows.
 ## Generation, Deck Ready and No Match (T14)
 
 T14 uses the prototype references **E2-08 Generating Master Deck**, **E2-09 Master Deck ready**
-and **E2-10 No matching places**, with BA response §§14–16 and contract v0.4.0 taking precedence
+and **E2-10 No matching places**, with BA response §§14–16 and contract v0.4.2 taking precedence
 over older prototype behavior.
 
 - `/room/:roomCode/status` shows generation feedback for included members and an explicitly
@@ -795,6 +796,10 @@ over older prototype behavior.
   The ready screen displays the actual eligible count (1–20), the same-deck/same-order notice,
   and an accessible expandable list preserving server ids, names and rank order. No preference
   scores or individual criteria appear. Waiting/excluded members cannot render the deck.
+- If any deck place has `metadataSource: "TEAM_SEED"`, the ready screen shows a demo-data
+  notice: dietary/allergy information is fictional, for development/demo/testing only, and
+  must not be used to make real dining decisions (contract §10.2 #12). Mixed-source decks
+  show the notice too; decks without TEAM_SEED do not get a seed-specific notice.
 - The deck route is the **Epic 2 handoff placeholder** specified in contract §6.9/§9. It does
   not implement Epic 3 swipe/vote controls or invent an Epic 3 API/route. There is no mandatory
   Continue click or automatic timer. Actual navigation into a future evaluation module must be
@@ -810,7 +815,7 @@ over older prototype behavior.
   the active observer and clears when a new generation starts or the round changes.
 - Mock storage has a private `lastFailure` development marker to emulate `deck:failed` across
   tabs and after reload. It is not an API/socket field. Real recovery has no persisted failure
-  field in v0.4.0; a newly loaded real client restores COLLECTING/readiness, while clients that
+  field in v0.4.2; a newly loaded real client restores COLLECTING/readiness, while clients that
   received `deck:failed` retain the failure notice. No request/response/event shape changed.
 
 ### Run and check T14 with mocks
@@ -876,8 +881,12 @@ await Promise.all(
    ```
 
 6. Check 375 px and desktop layouts, refresh/deep links, room expiry/closure during generation,
-   and the T13 excluded-Host case. The Generate-response permission clarification in T13 still
-   needs Thy/BE resolution before T17; hiding the deck does not redact an HTTP response.
+   and the T13 excluded-Host case. Generate must return `{ deck: null }` to an excluded/late
+   Host for both first generation and idempotent retry; the Host sees public status without
+   an invalid-response alert, while included members still receive the shared deck.
+7. With the real seeded deck (T17), check the **Demo data** notice appears when a place has
+   `metadataSource: "TEAM_SEED"`. `DeckStates.test.tsx` covers seed-only, mixed and non-seed
+   responses; the synthetic mock catalog uses `MOCK_FIXTURE`, not TEAM_SEED.
 
 Automated coverage includes AC-05.5 and AC-06.1–06.3, actual deck sizes, Host/Guest permissions,
 immediate socket locking, failure recovery, duplicate retry clicks, ordered shared decks,

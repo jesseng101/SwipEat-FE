@@ -212,6 +212,18 @@ describe('Epic 2 API functions', () => {
     await expect(generateDeck('FIVE00', contextToken)).resolves.toEqual(deckFixture());
   });
 
+  it.each([200, 201])(
+    'accepts Generate %s with a null deck for a Host outside the round',
+    async (status) => {
+      server.use(
+        http.post(`${api}${room}/deck/generate`, () =>
+          HttpResponse.json({ deck: null }, { status }),
+        ),
+      );
+      await expect(generateDeck('FIVE00', contextToken)).resolves.toBeNull();
+    },
+  );
+
   it.each([
     ['CONFIRMATION_REQUIRED', 409],
     ['NO_MATCHING_PLACES', 422],
@@ -264,6 +276,7 @@ describe('Epic 2 API functions', () => {
       { criteria: null },
     ],
     ['unwrapped deck', '/deck', () => getDeck('FIVE00', contextToken), deckFixture()],
+    ['null GET deck', '/deck', () => getDeck('FIVE00', contextToken), { deck: null }],
   ] as const)('rejects malformed success: %s', async (_name, suffix, call, body) => {
     server.use(http.all(`${api}${room}${suffix}`, () => HttpResponse.json(body)));
     await expect(call()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });

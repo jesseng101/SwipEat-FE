@@ -12,7 +12,7 @@ import type {
   RoundParticipantStatusDto,
 } from './types';
 
-// Transport shapes from contract v0.4.0. Business rules remain authoritative on the BE.
+// Transport shapes from contract v0.4.2. Business rules remain authoritative on the BE.
 export const radiusKmSchema = z.union([
   z.literal(1),
   z.literal(3),
@@ -185,6 +185,9 @@ export const contextStateSchema = z
 export const myCriteriaResponseSchema = z.object({ criteria: myCriteriaDtoSchema.nullable() });
 export const savedCriteriaResponseSchema = z.object({ criteria: myCriteriaDtoSchema });
 export const deckResponseSchema = z.object({ deck: masterDeckSchema });
+// Generate succeeds for a room Host outside the round without disclosing the deck (§6.8).
+// GET /deck and deck:ready still require a real deck for included participants.
+export const generateDeckResponseSchema = z.object({ deck: masterDeckSchema.nullable() });
 
 export const contextStartedSchema = z.object({ status: contextStatusSchema });
 export const contextStatusChangedSchema = z.object({

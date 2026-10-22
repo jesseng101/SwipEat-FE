@@ -158,7 +158,7 @@ describe('Epic 2 mock HTTP flows', () => {
     });
     await expect(generateDeck(code, host)).rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED' });
     const deck = await generateDeck(code, host, { proceedWithSubmittedOnly: true });
-    expect(deck.size).toBe(20);
+    expect(deck?.size).toBe(20);
     expect(await getDeck(code, token(2))).toEqual(deck);
     expect(await generateDeck(code, host)).toEqual(deck);
     expect((await getContextState(code, token(4))).me.waitingReason).toBe(
@@ -174,10 +174,39 @@ describe('Epic 2 mock HTTP flows', () => {
     await ready(false, 'FULL00');
     expect(
       (await generateDeck('FULL00', 'mock-token-FULL00-1', { proceedWithSubmittedOnly: true }))
-        .size,
+        ?.size,
     ).toBe(20);
     expect((await getLobby('FULL00', 'mock-token-FULL00-1')).participants).toHaveLength(10);
   });
+  it.each(['excluded', 'late'] as const)(
+    'redacts both new and existing Generate responses for a %s Host (v0.4.2)',
+    async (kind) => {
+      await startContext(code, host);
+      await Promise.all([2, 3, 4].map((n) => submitCriteria(code, token(n), criteriaInput)));
+      let caller = host;
+      if (kind === 'late') {
+        const late = await joinRoom(code, { nickname: 'New Host' });
+        await leaveRoom(code, host, late.participant.participantId);
+        caller = late.participantToken;
+      }
+      for (const status of [201, 200]) {
+        const response = await fetch(`${env.apiUrl}/api/v1/rooms/${code}/deck/generate`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${caller}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ proceedWithSubmittedOnly: true }),
+        });
+        expect(response.status).toBe(status);
+        expect(await response.json()).toEqual({ deck: null });
+      }
+      const recovered = await getContextState(code, caller);
+      expect(recovered.me).toMatchObject({ role: 'HOST', inRound: false });
+      expect(recovered.round?.phase).toBe('DECK_READY');
+      expect(recovered.deck).toBeNull();
+      await expect(getDeck(code, caller)).rejects.toMatchObject({ code: 'NOT_IN_CURRENT_ROUND' });
+      expect((await getDeck(code, token(2))).size).toBe(20);
+      await expect(generateDeck(code, token(2))).rejects.toMatchObject({ code: 'NOT_HOST' });
+    },
+  );
   it('allows at most one concurrent generation job', async () => {
     await ready();
     const results = await Promise.allSettled([
@@ -202,7 +231,7 @@ describe('Epic 2 mock HTTP flows', () => {
     await submitCriteria(code, host, { ...criteriaInput, allergies: ['SESAME'] });
     await expect(generateDeck(code, host)).rejects.toMatchObject({ code: 'CRITERIA_UNCHANGED' });
     await submitCriteria(code, host, criteriaInput);
-    expect((await generateDeck(code, host)).size).toBe(20);
+    expect((await generateDeck(code, host))?.size).toBe(20);
   });
   it('distinguishes technical failure, preserving submissions and exclusions for retry', async () => {
     await ready();
@@ -221,7 +250,7 @@ describe('Epic 2 mock HTTP flows', () => {
     expect(state.deck).toBeNull();
     expect(state.status?.submittedCount).toBe(3);
     expect((await getContextState(code, token(4))).me.inRound).toBe(false);
-    expect((await generateDeck(code, host)).size).toBe(20);
+    expect((await generateDeck(code, host))?.size).toBe(20);
   });
   it('recalculates readiness and Host role after Epic 1 membership changes', async () => {
     await ready();

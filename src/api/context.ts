@@ -6,6 +6,7 @@ import {
   contextStateSchema,
   contextStatusSchema,
   deckResponseSchema,
+  generateDeckResponseSchema,
   myCriteriaResponseSchema,
   savedCriteriaResponseSchema,
 } from './context-schemas';
@@ -118,13 +119,13 @@ export async function generateDeck(
   token: string,
   body?: GenerateDeckBody,
   signal?: AbortSignal,
-): Promise<MasterDeckDto> {
+): Promise<MasterDeckDto | null> {
   const response = await apiRequest(`${roomPath(roomCode)}/deck/generate`, {
     method: 'POST',
     body,
     token,
     signal,
-    schema: deckResponseSchema,
+    schema: generateDeckResponseSchema,
   });
   return response.deck;
 }
