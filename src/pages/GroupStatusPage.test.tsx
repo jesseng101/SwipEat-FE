@@ -209,6 +209,8 @@ describe('T13 group completion status', () => {
     );
     expect(bodies).toEqual([{ proceedWithSubmittedOnly: true }]);
     expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+    // A valid { deck: null } response must not become an INVALID_RESPONSE alert.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Master Deck is ready' })).not.toBeInTheDocument();
     expect((await getContextState(code, token())).me.waitingReason).toBe(
       'NOT_SUBMITTED_WHEN_PROCEEDED',

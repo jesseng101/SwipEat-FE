@@ -132,6 +132,37 @@ describe('T14 generation, deck ready and no-match states', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Edit|Review/ })).not.toBeInTheDocument();
   });
+  it.each([
+    ['seed', ['TEAM_SEED']],
+    ['mixed', ['PROVIDER', 'TEAM_SEED']],
+    ['provider', ['PROVIDER']],
+  ] as const)(
+    'shows a demo-data notice only when the %s deck contains TEAM_SEED',
+    async (_kind, sources) => {
+      await generateDeck(code, token());
+      const state = await getContextState(code, token());
+      state.deck = {
+        ...deckFixture(),
+        size: sources.length,
+        places: sources.map((metadataSource, i) => ({
+          ...deckFixture().places[0]!,
+          rank: i + 1,
+          placeId: `place-${i + 1}`,
+          metadataSource,
+        })),
+      };
+      server.use(http.get(stateUrl, () => HttpResponse.json(state)));
+      await open(1, `/room/${code}/deck`);
+      await screen.findByRole('heading', { name: 'Master Deck is ready' });
+      const notice = screen.queryByRole('complementary', { name: 'Demo data notice' });
+      if (sources.some((source) => source === 'TEAM_SEED')) {
+        expect(notice).toHaveTextContent(
+          'Dietary and allergy information in this deck is fictional',
+        );
+        expect(notice).toHaveTextContent('Do not use it to make real dining decisions.');
+      } else expect(notice).not.toBeInTheDocument();
+    },
+  );
   it('restores No Match on refresh with unchanged input blocked and Review available', async () => {
     await submitCriteria(code, token(2), { ...criteriaInput, allergies: ['SESAME'] });
     await expect(generateDeck(code, token())).rejects.toMatchObject({ code: 'NO_MATCHING_PLACES' });

@@ -16,6 +16,7 @@ import {
   contextStatusSchema,
   deckFailedSchema,
   deckResponseSchema,
+  generateDeckResponseSchema,
   masterDeckSchema,
   myCriteriaDtoSchema,
   myCriteriaResponseSchema,
@@ -23,6 +24,15 @@ import {
 } from './context-schemas';
 
 describe('Epic 2 response/event schemas', () => {
+  it('accepts a null Generate deck but rejects it for GET /deck (contract v0.4.2)', () => {
+    expect(generateDeckResponseSchema.parse({ deck: null })).toEqual({ deck: null });
+    expect(generateDeckResponseSchema.parse({ deck: deckFixture() })).toEqual({
+      deck: deckFixture(),
+    });
+    expect(deckResponseSchema.safeParse({ deck: null }).success).toBe(false);
+    expect(generateDeckResponseSchema.safeParse({}).success).toBe(false);
+    expect(generateDeckResponseSchema.safeParse({ deck: {} }).success).toBe(false);
+  });
   it('rejects inconsistent deck size, repeated ids and non-sequential ranks', () => {
     const deck = deckFixture();
     expect(masterDeckSchema.safeParse({ ...deck, size: 2 }).success).toBe(false);

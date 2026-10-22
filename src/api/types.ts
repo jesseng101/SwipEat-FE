@@ -95,7 +95,7 @@ export interface ApiErrorResponse {
 }
 
 // ─── EPIC 2 – copied from SwipEat-BE src/modules/context/context.types.ts ─────
-// Contract: SwipEat-BE docs/api-contract-epic2.md (v0.4.0). Change both repos together.
+// Contract: SwipEat-BE docs/api-contract-epic2.md (v0.4.2). Shared DTOs unchanged from v0.4.0.
 
 export type RoundPhase = 'COLLECTING' | 'GENERATING' | 'NO_MATCH' | 'DECK_READY' | 'CANCELLED';
 

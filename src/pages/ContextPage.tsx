@@ -29,6 +29,18 @@ export function ContextPage() {
           Every participant in this round receives the same deck, in the same order.
         </p>
       </div>
+      {deck.places.some((place) => place.metadataSource === 'TEAM_SEED') && (
+        <aside
+          aria-label="Demo data notice"
+          className="space-y-2 rounded-2xl border border-line bg-brand-50 p-4 text-sm"
+        >
+          <h2 className="font-bold">Demo data</h2>
+          <p>
+            Dietary and allergy information in this deck is fictional and is for development, demos
+            and testing only. Do not use it to make real dining decisions.
+          </p>
+        </aside>
+      )}
       <div className="space-y-2 rounded-2xl border border-line bg-brand-50 p-4">
         <h2 className="font-bold">Ready for evaluation</h2>
         <p className="text-sm text-muted">
