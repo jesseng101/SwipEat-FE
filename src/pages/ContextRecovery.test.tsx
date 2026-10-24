@@ -85,10 +85,14 @@ function radius(value: string) {
 }
 
 describe('T15 recovery without the T11 Lobby entry dependency', () => {
-  it.each(['lobby', 'context presence', 'both'] as const)(
+  it.each(['lobby', 'context presence', 'both', 'other draft', 'other submit'] as const)(
     'keeps criteria choices editable during %s updates and their pending background fetch',
     async (event) => {
       await open();
+      if (event === 'other draft')
+        await saveCriteriaDraft(code, `mock-token-${code}-2`, criteriaInput);
+      if (event === 'other submit')
+        await submitCriteria(code, `mock-token-${code}-2`, criteriaInput);
       const lobby = await getLobby(code, token);
       const state = await getContextState(code, token);
       const before = useContextStore.getState().state;
@@ -110,11 +114,19 @@ describe('T15 recovery without the T11 Lobby entry dependency', () => {
       );
       try {
         act(() => {
-          if (event !== 'context presence') socket.server('lobby:state', lobby);
+          if (event === 'lobby' || event === 'both') socket.server('lobby:state', lobby);
           if (event !== 'lobby')
             socket.server('context:status-changed', {
               status: state.status,
-              lastEvent: { type: 'PARTICIPANT_DISCONNECTED' },
+              lastEvent: {
+                type:
+                  event === 'other draft'
+                    ? 'CRITERIA_SAVED'
+                    : event === 'other submit'
+                      ? 'CRITERIA_SUBMITTED'
+                      : 'PARTICIPANT_DISCONNECTED',
+                participantId: state.status!.participants[1]!.participantId,
+              },
             });
         });
         expect(radius('5 km')).toBeEnabled();

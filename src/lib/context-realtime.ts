@@ -60,6 +60,7 @@ export function watchContext(options: Options) {
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let backgroundTimer: ReturnType<typeof setTimeout> | undefined;
   let backgroundPending = false;
+  let backgroundFailures = 0;
   let deadline: number | undefined;
   let failedRound: number | undefined;
 
@@ -138,6 +139,7 @@ export function watchContext(options: Options) {
       clearTimeout(backgroundTimer);
       backgroundTimer = undefined;
       backgroundPending = false;
+      backgroundFailures = 0;
     }
     controller?.abort();
     clearTimeout(requestTimer);
@@ -146,6 +148,7 @@ export function watchContext(options: Options) {
     if (!background) store.getState().setRecovering(true);
     const stamp = revision;
     let timedOut = false;
+    let backgroundDelay = 250;
     const timer = setTimeout(() => {
       timedOut = true;
       request.abort();
@@ -172,16 +175,31 @@ export function watchContext(options: Options) {
       deadline = Date.parse(lobby.room.expiresAt);
       checkExpiry();
       if (!current()) return;
+      backgroundFailures = 0;
       options.onLobbyState?.(lobby);
       store.getState().recover(scope, state);
       if (state.round?.phase !== 'COLLECTING' || state.round.roundNo !== failedRound)
         failedRound = undefined;
       if (failedRound !== undefined) store.getState().setError('GENERATION_FAILED');
     } catch (cause) {
-      if ((!request.signal.aborted || timedOut) && current() && stamp === revision)
-        report(
-          timedOut ? 'NETWORK_ERROR' : cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR',
-        );
+      if ((!request.signal.aborted || timedOut) && current() && stamp === revision) {
+        const code = timedOut
+          ? 'NETWORK_ERROR'
+          : cause instanceof ApiError
+            ? cause.code
+            : 'INTERNAL_ERROR';
+        const retryable = ['NETWORK_ERROR', 'INTERNAL_ERROR', 'HTTP_ERROR'].includes(code);
+        if (background && retryable) {
+          backgroundFailures++;
+          clearTimeout(backgroundTimer);
+          backgroundTimer = undefined;
+          // Keep a trusted, editable snapshot through a brief unrequested read failure.
+          // A bounded backoff avoids an endless retry loop; terminal errors never wait.
+          backgroundPending = backgroundFailures < 3;
+          backgroundDelay = 1000 * 2 ** (backgroundFailures - 1);
+          if (!backgroundPending) report(code);
+        } else report(code);
+      }
     } finally {
       // Promise.all may reject while its sibling request is still pending.
       request.abort();
@@ -189,7 +207,7 @@ export function watchContext(options: Options) {
       if (controller === request) {
         controller = undefined;
         if (!stopped && store.getState().scope === scope) store.getState().setRecovering(false);
-        if (backgroundPending) scheduleBackground();
+        if (backgroundPending) scheduleBackground(backgroundDelay);
       }
     }
   }
@@ -197,7 +215,7 @@ export function watchContext(options: Options) {
     revision++;
     void refresh();
   }
-  function scheduleBackground() {
+  function scheduleBackground(delay = 250) {
     backgroundPending = true;
     if (stopped || backgroundTimer) return;
     // Coalesce Lobby and context presence events. Events arriving during an active
@@ -208,7 +226,7 @@ export function watchContext(options: Options) {
       backgroundPending = false;
       revision++;
       void refresh(true);
-    }, 250);
+    }, delay);
   }
   function accept<T>(
     schema: z.ZodType<T>,
@@ -242,12 +260,22 @@ export function watchContext(options: Options) {
           undefined,
           (v) => {
             const live = store.getState().state;
+            const mine = v.status.participants.find(
+              (p) => p.participantId === session.participantId,
+            );
+            const presence = ['PARTICIPANT_DISCONNECTED', 'PARTICIPANT_RECONNECTED'].includes(
+              v.lastEvent.type,
+            );
+            const othersCriteria =
+              ['CRITERIA_SAVED', 'CRITERIA_SUBMITTED'].includes(v.lastEvent.type) &&
+              v.lastEvent.participantId !== undefined &&
+              v.lastEvent.participantId !== session.participantId;
             return (
-              ['PARTICIPANT_DISCONNECTED', 'PARTICIPANT_RECONNECTED'].includes(v.lastEvent.type) &&
+              (presence || othersCriteria) &&
               live?.round?.roundNo === v.status.round.roundNo &&
               live.round.phase === v.status.round.phase &&
-              (!live.me.inRound ||
-                v.status.participants.some((p) => p.participantId === session.participantId))
+              live.me.inRound === Boolean(mine) &&
+              (!mine || mine.role === live.me.role)
             );
           },
         ),

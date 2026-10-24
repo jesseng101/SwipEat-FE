@@ -918,9 +918,9 @@ physical-device QA and the future Epic 3 evaluation module are not completed by 
 ## Validation, terminal states and recovery (T15)
 
 T15 integrates the earlier recovery guards with T11's Lobby entry and contract v0.4.2.
-This working branch includes snapshots of **PR #21 (`13de2a4`)** and **PR #22 (`bcd5f8f`)**,
-as authorized before those PRs merge. Later review changes to either dependency must be
-reconciled before T15 is merged. Real BE/physical-device integration remains T17/QA.
+This branch is rebased onto `dev` after **PR #21 (`0c64cbc`)** merged. It retains the
+authorized snapshot of **PR #22 (`bcd5f8f`)**; later T11 review changes must be reconciled
+before T15 is merged. Real BE/physical-device integration remains T17/QA.
 
 ### Implemented and verified
 
@@ -932,11 +932,16 @@ reconciled before T15 is merged. Real BE/physical-device integration remains T17
   context events, including cross-tab mock changes. Start is blocked during pending/failed
   recovery or reconnect; repeated Start clicks share one request and late responses cannot
   redirect a departed/replaced session. Retry uses safe messages.
-- Ordinary Lobby/presence updates are coalesced into a background recovery read (250 ms).
+- Ordinary Lobby/presence updates and other participants' criteria Save/Submit events are
+  coalesced into a background recovery read (250 ms) when the round, phase and the caller's
+  membership/role are unchanged. The caller's own criteria updates still recover privately.
   They do not show the blocking recovery banner or disable an editable criteria form. Events
   during a pending read queue one follow-up instead of repeatedly aborting the request.
   Initial load, reconnect and round/permission transitions still use blocking recovery;
   generation locks criteria immediately and supersedes any older background result.
+- A transient network/server failure during a background read retries silently after 1 s,
+  then 2 s, preserving local choices. A third failure exposes the normal safe Retry message.
+  Foreground recovery errors and terminal/session errors remain visible immediately.
 - In real mode, only the Lobby observer writes membership snapshots to the Lobby store,
   preserving its revision guards. Context recovery reads its own room snapshot for session/
   expiry validation. Mock mode uses the recovery snapshot because it has no Lobby socket.
@@ -1014,13 +1019,17 @@ automatically enter Criteria. Fewer than three people disables Start with its re
    a controlled socket: exactly one factory call, no disconnect during Lobby/round transitions,
    reconnect guards, new-round membership, late Start responses, safe Retry and terminal cleanup.
    This verifies FE lifecycle behavior, not server grace timers or real Wi-Fi loss.
-10. While editing criteria, send repeated `lobby:state` / context presence events and delay
+10. While editing criteria, send repeated `lobby:state` / context presence events, or have
+    another participant save/submit criteria, and delay
     the background state read. Choices must remain enabled and preserve every selection.
     Reconnect must still block edits until recovery finishes, and generation must lock them
     immediately. A stale context-recovery Lobby response must not replace a newer broadcast.
+    A brief failed background read must keep choices enabled and retry; repeated failures
+    must surface safe feedback. Closed/expired rooms must terminate immediately.
 
 T15 review follow-up: the input-blocking presence resync, the duplicate real-mode Lobby-store
-writer and the repeated criteria edit/error guards are handled here. T11's Start/Cancel
+writer, other participants' criteria events, bounded background retries and the repeated
+criteria edit/error guards are handled here. T11's Start/Cancel
 callback listeners and entry UI remain owned by PR #22; this does not modify that branch.
 
 ### Dependency and release verification

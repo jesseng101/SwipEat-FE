@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '../api/client';
 import { getContextState } from '../api/context';
 import { getLobby } from '../api/rooms';
 import { createMockFixtures } from '../mocks/fixtures';
@@ -56,6 +57,118 @@ function start(useMock = false, injected = false) {
 }
 
 describe('context realtime/recovery owner', () => {
+  it.each(['CRITERIA_SAVED', 'CRITERIA_SUBMITTED'] as const)(
+    'coalesces other participants’ %s events without losing unsaved criteria',
+    async (type) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      const { store } = start();
+      await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+      const state = stateFixture();
+      const otherId = '00000000-0000-4000-8000-000000000002';
+      state.status!.participants.push({
+        ...state.status!.participants[0]!,
+        participantId: otherId,
+        nickname: 'Other',
+        role: 'GUEST',
+      });
+      state.status!.totalCount = 2;
+      state.status!.pendingCount = 2;
+      store.getState().editDraft({ ...criteriaFixture(), radiusKm: 10 });
+      const calls = vi.mocked(getContextState).mock.calls.length;
+      vi.mocked(getContextState).mockResolvedValue(state);
+      for (let i = 0; i < 5; i++)
+        socket.server('context:status-changed', {
+          status: state.status,
+          lastEvent: { type, participantId: otherId },
+        });
+      expect(store.getState().recovering).toBe(false);
+      expect(getContextState).toHaveBeenCalledTimes(calls);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getContextState).toHaveBeenCalledTimes(calls + 1);
+      expect(store.getState().localDraft?.radiusKm).toBe(10);
+      expect(store.getState().state?.status?.totalCount).toBe(2);
+    },
+  );
+
+  it.each([
+    'own criteria',
+    'unknown author',
+    'membership removed',
+    'phase changed',
+    'host changed',
+  ])(
+    'keeps blocking recovery for %s instead of treating it as another participant’s edit',
+    async (scenario) => {
+      const { store } = start();
+      await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+      const state = stateFixture();
+      let type = 'CRITERIA_SUBMITTED';
+      let participantId: string | undefined = '00000000-0000-4000-8000-000000000002';
+      if (scenario === 'own criteria') participantId = session.participantId;
+      if (scenario === 'unknown author') participantId = undefined;
+      if (scenario === 'membership removed') state.status!.participants = [];
+      if (scenario === 'phase changed')
+        state.status!.round = { ...state.round!, phase: 'GENERATING' };
+      if (scenario === 'host changed') type = 'HOST_CHANGED';
+      vi.mocked(getContextState).mockImplementationOnce(() => new Promise(() => {}));
+      socket.server('context:status-changed', {
+        status: state.status,
+        lastEvent: { type, participantId },
+      });
+      expect(store.getState().recovering).toBe(true);
+    },
+  );
+
+  it('retries a transient background failure silently, keeping the current draft editable', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { store } = start();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    const lobby = await getLobby(code, session.participantToken);
+    const calls = vi.mocked(getContextState).mock.calls.length;
+    store.getState().editDraft({ ...criteriaFixture(), radiusKm: 10 });
+    vi.mocked(getContextState).mockRejectedValueOnce(new ApiError('NETWORK_ERROR', 'private', 0));
+    socket.server('lobby:state', lobby);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(store.getState().error).toBeNull();
+    expect(store.getState().recovering).toBe(false);
+    expect(store.getState().localDraft?.radiusKm).toBe(10);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(getContextState).toHaveBeenCalledTimes(calls + 1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getContextState).toHaveBeenCalledTimes(calls + 2);
+    expect(store.getState().error).toBeNull();
+    expect(store.getState().localDraft?.radiusKm).toBe(10);
+  });
+
+  it('surfaces repeated background failures after bounded retries and stops retrying', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { store } = start();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    const lobby = await getLobby(code, session.participantToken);
+    const calls = vi.mocked(getContextState).mock.calls.length;
+    vi.mocked(getContextState).mockRejectedValue(new ApiError('NETWORK_ERROR', 'private', 0));
+    socket.server('lobby:state', lobby);
+    await vi.advanceTimersByTimeAsync(250 + 1000 + 2000);
+    expect(getContextState).toHaveBeenCalledTimes(calls + 3);
+    expect(store.getState().error).toBe('NETWORK_ERROR');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(getContextState).toHaveBeenCalledTimes(calls + 3);
+  });
+
+  it('handles a terminal background error immediately without hiding it behind retries', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { store, onTerminal } = start();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    const lobby = await getLobby(code, session.participantToken);
+    const calls = vi.mocked(getContextState).mock.calls.length;
+    vi.mocked(getContextState).mockRejectedValue(new ApiError('ROOM_EXPIRED', 'private', 410));
+    socket.server('lobby:state', lobby);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(onTerminal).toHaveBeenCalledExactlyOnceWith('ROOM_EXPIRED');
+    expect(store.getState().state).toBeNull();
+    expect(getContextState).toHaveBeenCalledTimes(calls + 1);
+  });
+
   it('coalesces presence bursts without locking edits or repeatedly aborting an active read', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const { store } = start();
