@@ -285,18 +285,22 @@ describe('T13 group completion status', () => {
   it('treats CONTEXT_NOT_STARTED on Cancel as success', async () => {
     await open();
     server.use(
-      http.post(cancelUrl, () =>
-        HttpResponse.json(
+      http.post(cancelUrl, async () => {
+        // Another request already cancelled the server round before this response.
+        await mockRoomStore.run(() =>
+          mockContextStore.run(() => mockContextStore.cancel(code, token())),
+        );
+        return HttpResponse.json(
           { error: { code: 'CONTEXT_NOT_STARTED', message: 'already cancelled' } },
           { status: 409 },
-        ),
-      ),
+        );
+      }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Cancel Round' }));
     confirm();
     await screen.findByRole('heading', { name: 'Lobby' });
     expect(getSession(code)).not.toBeNull();
-    expect(useContextStore.getState().state).toBeNull();
+    await waitFor(() => expect(useContextStore.getState().state?.round ?? null).toBeNull());
   });
   it('leaves Group Status when another Host tab cancels the round', async () => {
     await open(2);

@@ -4,7 +4,7 @@ import { getContextState } from '../api/context';
 import { getLobby } from '../api/rooms';
 import { createMockFixtures } from '../mocks/fixtures';
 import { createContextStore } from '../stores/context';
-import { criteriaFixture, stateFixture } from '../test/context-fixtures';
+import { criteriaFixture, deckFixture, stateFixture } from '../test/context-fixtures';
 import { FakeLobbySocket } from '../test/lobby-socket';
 import { watchContext } from './context-realtime';
 import { getSession, saveSession } from './session';
@@ -56,6 +56,168 @@ function start(useMock = false, injected = false) {
 }
 
 describe('context realtime/recovery owner', () => {
+  it('coalesces presence bursts without locking edits or repeatedly aborting an active read', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { store } = start();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    const lobby = await getLobby(code, session.participantToken);
+    const before = vi.mocked(getContextState).mock.calls.length;
+    let resolve!: (state: ReturnType<typeof stateFixture>) => void;
+    let signal: AbortSignal | undefined;
+    vi.mocked(getContextState).mockImplementationOnce((_code, _token, incoming) => {
+      signal = incoming;
+      return new Promise((done) => {
+        resolve = done;
+      });
+    });
+    for (let i = 0; i < 5; i++) socket.server('lobby:state', lobby);
+    expect(getContextState).toHaveBeenCalledTimes(before);
+    expect(store.getState().recovering).toBe(false);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(getContextState).toHaveBeenCalledTimes(before + 1);
+    for (let i = 0; i < 5; i++) socket.server('lobby:state', lobby);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getContextState).toHaveBeenCalledTimes(before + 1);
+    expect(signal?.aborted).toBe(false);
+    expect(store.getState().recovering).toBe(false);
+    store.getState().editDraft({ ...criteriaFixture(), radiusKm: 10 });
+    resolve(stateFixture());
+    await vi.advanceTimersByTimeAsync(250);
+    expect(getContextState).toHaveBeenCalledTimes(before + 2);
+    expect(store.getState().localDraft?.radiusKm).toBe(10);
+  });
+
+  it('does not let presence updates interrupt a blocking reconnect recovery', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { store } = start();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    const lobby = await getLobby(code, session.participantToken);
+    let resolve!: (state: ReturnType<typeof stateFixture>) => void;
+    let signal: AbortSignal | undefined;
+    vi.mocked(getContextState).mockImplementationOnce((_code, _token, incoming) => {
+      signal = incoming;
+      return new Promise((done) => {
+        resolve = done;
+      });
+    });
+    socket.server('disconnect');
+    socket.server('connect');
+    const calls = vi.mocked(getContextState).mock.calls.length;
+    socket.server('lobby:state', lobby);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(getContextState).toHaveBeenCalledTimes(calls);
+    expect(signal?.aborted).toBe(false);
+    expect(store.getState().recovering).toBe(true);
+    resolve(stateFixture());
+    await vi.advanceTimersByTimeAsync(250);
+    expect(store.getState().recovering).toBe(false);
+    expect(getContextState).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it('generation preempts a pending background read and ignores its stale editable state', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { store } = start();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    const lobby = await getLobby(code, session.participantToken);
+    let resolve!: (state: ReturnType<typeof stateFixture>) => void;
+    vi.mocked(getContextState).mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    socket.server('lobby:state', lobby);
+    await vi.advanceTimersByTimeAsync(250);
+    const generating = stateFixture();
+    generating.round!.phase = 'GENERATING';
+    generating.status!.round = generating.round!;
+    vi.mocked(getContextState).mockResolvedValue(generating);
+    socket.server('deck:generating', { roundNo: 1 });
+    expect(store.getState().recovering).toBe(true);
+    expect(store.getState().state?.round?.phase).toBe('GENERATING');
+    resolve(stateFixture());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().state?.round?.phase).toBe('GENERATING');
+    expect(store.getState().localDraft).toBeNull();
+  });
+
+  it('cleans queued presence reads on stop and ignores events from another room', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { store, connection } = start();
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    const lobby = await getLobby(code, session.participantToken);
+    const calls = vi.mocked(getContextState).mock.calls.length;
+    socket.server('lobby:state', { ...lobby, room: { ...lobby.room, roomCode: 'OTHER1' } });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(getContextState).toHaveBeenCalledTimes(calls);
+    socket.server('lobby:state', lobby);
+    connection.stop();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getContextState).toHaveBeenCalledTimes(calls);
+    expect(store.getState().state).toBeNull();
+  });
+
+  it.each(['COLLECTING', 'GENERATING', 'NO_MATCH', 'DECK_READY'] as const)(
+    'expires locally during %s and clears private state without awaiting the expiry job',
+    async (phase) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      const state = stateFixture();
+      state.round!.phase = phase;
+      state.status!.round = state.round!;
+      if (phase === 'DECK_READY') state.deck = deckFixture();
+      vi.mocked(getContextState).mockResolvedValue(state);
+      const lobby = await getLobby(code, session.participantToken);
+      vi.mocked(getLobby).mockResolvedValue({
+        ...lobby,
+        room: { ...lobby.room, expiresAt: new Date(Date.now() + 1000).toISOString() },
+      });
+      const { store, onTerminal } = start();
+      await vi.waitFor(() => expect(store.getState().state).not.toBeNull());
+      await vi.advanceTimersByTimeAsync(1001);
+      expect(onTerminal).toHaveBeenCalledExactlyOnceWith('ROOM_EXPIRED');
+      expect(store.getState().state).toBeNull();
+      expect(store.getState().localDraft).toBeNull();
+    },
+  );
+  it.each(['ROOM_CLOSED', 'ROOM_EXPIRED'] as const)(
+    'never restores a late recovery result after %s',
+    async (errorCode) => {
+      const { store, connection } = start();
+      await connection.refresh();
+      let resolve!: (state: ReturnType<typeof stateFixture>) => void;
+      vi.mocked(getContextState).mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolve = r;
+          }),
+      );
+      const pending = connection.refresh();
+      socket.server(errorCode === 'ROOM_CLOSED' ? 'room:closed' : 'room:expired', {
+        roomCode: code,
+      });
+      resolve(stateFixture({ deck: deckFixture() }));
+      await pending;
+      expect(store.getState().error).toBe(errorCode);
+      expect(store.getState().state).toBeNull();
+    },
+  );
+  it('restores a finalized deck on reconnect without creating or resubmitting criteria', async () => {
+    const { store, connection } = start();
+    await connection.refresh();
+    const ready = stateFixture();
+    ready.round!.phase = 'DECK_READY';
+    ready.status!.round = ready.round!;
+    ready.deck = deckFixture();
+    ready.myCriteria = criteriaFixture({ status: 'SUBMITTED', version: 8 });
+    vi.mocked(getContextState).mockResolvedValue(ready);
+    socket.server('disconnect');
+    socket.server('connect');
+    await vi.waitFor(() => expect(store.getState().recovering).toBe(false));
+    expect(store.getState().state?.deck).toEqual(ready.deck);
+    expect(store.getState().state?.myCriteria?.version).toBe(8);
+    expect(store.getState().localDraft).toBeNull();
+    expect(socket.emit).not.toHaveBeenCalled();
+  });
   it('locks the current form immediately on generating while recovery is pending', async () => {
     const { store } = start();
     await vi.waitFor(() => expect(store.getState().recovering).toBe(false));

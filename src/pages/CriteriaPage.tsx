@@ -6,6 +6,7 @@ import { getContextOptions, saveCriteriaDraft, submitCriteria } from '../api/con
 import type { ContextOptionsDto, ContextStateDto, CriteriaInput, ErrorDetail } from '../api/types';
 import { CriteriaChoiceGroup } from '../components/CriteriaChoiceGroup';
 import { useContextActions } from '../lib/context-actions';
+import { canEditCriteria, isBlockingContextError } from '../lib/context-routing';
 import {
   criteriaDetails,
   criteriaDraftSchema,
@@ -92,7 +93,14 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
     lockedState === state ||
     !['COLLECTING', 'NO_MATCH'].includes(state.round?.phase ?? '') ||
     ctx.error === 'CRITERIA_LOCKED';
-  const disabled = locked || Boolean(pending) || ctx.reconnecting || options.phase !== 'ready';
+  const recoveryFailed = isBlockingContextError(ctx.error);
+  const disabled =
+    locked ||
+    Boolean(pending) ||
+    ctx.reconnecting ||
+    ctx.recovering ||
+    recoveryFailed ||
+    options.phase !== 'ready';
   const errors = {
     ...(attemptedSubmit && options.phase === 'ready' ? validate(input, true, options.data) : {}),
     ...serverErrors,
@@ -141,6 +149,8 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
   }
   function change<K extends Field>(field: K, value: CriteriaInput[K]) {
     if (disabled || request.current) return;
+    const current = useContextStore.getState();
+    if (!canEditCriteria(current, scope, roundNo)) return;
     const next = { ...input, [field]: value };
     ctx.editDraft(next);
     setSearchParams({ edit: 'true' }, { replace: true });
@@ -155,7 +165,10 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
     if (saved?.status === 'SUBMITTED' && !ctx.conflict) void write('edit', next);
   }
   async function write(mode: 'draft' | 'submit' | 'edit', value = input) {
-    if (request.current || locked || ctx.reconnecting || options.phase !== 'ready') return;
+    if (request.current || disabled || options.phase !== 'ready') return;
+    // Read live state too: a socket/recovery update can precede React's next render.
+    const current = useContextStore.getState();
+    if (!canEditCriteria(current, scope, roundNo)) return;
     const session = getSession(scope.roomCode);
     if (!session || session.participantId !== scope.participantId) {
       actions.reportError('INVALID_SESSION');
@@ -203,6 +216,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
       const latest = useContextStore.getState();
       if (
         mode === 'submit' &&
+        canEditCriteria(latest, scope, roundNo) &&
         latest.state?.myCriteria?.status === 'SUBMITTED' &&
         latest.state.myCriteria.version === criteria.version &&
         !latest.localDraft
@@ -272,7 +286,13 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
           them will be excluded. They are never relaxed automatically.
         </p>
       </div>
-      <p role="status" className="text-sm" data-testid="criteria-save-status">
+      <p
+        role="status"
+        className={
+          locked ? 'rounded-xl border border-line bg-warn-50 p-4 text-sm text-warn-700' : 'text-sm'
+        }
+        data-testid="criteria-save-status"
+      >
         {locked
           ? 'Criteria are locked because generation has started.'
           : pending === 'edit'

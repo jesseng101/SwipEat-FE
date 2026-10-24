@@ -11,7 +11,8 @@ import {
   savedCriteriaResponseSchema,
 } from '../api/context-schemas';
 import { getLobby } from '../api/rooms';
-import type { ContextServerToClientEvents } from '../api/types';
+import { lobbyStateDtoSchema } from '../api/schemas';
+import type { ContextServerToClientEvents, LobbyStateDto } from '../api/types';
 import { env } from '../config/env';
 import { useContextStore, type ContextStore } from '../stores/context';
 import { clearSession, getSession, type StoredSession } from './session';
@@ -28,6 +29,9 @@ interface Options {
   useMock?: boolean;
   /** T11 may share the Lobby's socket. An observer never disconnects an injected socket. */
   socket?: LobbySocket;
+  socketFactory?: (token: string) => LobbySocket;
+  isReconnecting?: () => boolean;
+  onLobbyState?: (state: LobbyStateDto) => void;
   onTerminal: (code: string) => void;
   onSessionEnded: () => void;
 }
@@ -44,13 +48,18 @@ export function watchContext(options: Options) {
   } = options;
   const scope = { roomCode, participantId: session.participantId };
   store.getState().activate(scope);
-  const socket = useMock ? null : (options.socket ?? connectLobby(session.participantToken));
+  store.getState().setReconnecting(options.isReconnecting?.() ?? false);
+  const socket = useMock
+    ? null
+    : (options.socket ?? (options.socketFactory ?? connectLobby)(session.participantToken));
   let stopped = false;
   let revision = 0;
   let controller: AbortController | undefined;
   let requestTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let backgroundTimer: ReturnType<typeof setTimeout> | undefined;
+  let backgroundPending = false;
   let deadline: number | undefined;
   let failedRound: number | undefined;
 
@@ -61,6 +70,7 @@ export function watchContext(options: Options) {
     clearTimeout(requestTimer);
     clearTimeout(retryTimer);
     clearTimeout(expiryTimer);
+    clearTimeout(backgroundTimer);
     window.removeEventListener('storage', storageChanged);
     window.removeEventListener('swipeat:mock:context-changed', invalidated);
     document.removeEventListener('visibilitychange', visible);
@@ -71,8 +81,9 @@ export function watchContext(options: Options) {
       socket.off('session:ended', sessionEnded);
       socket.off('room:closed', roomClosed);
       socket.off('room:expired', roomExpired);
+      socket.off('lobby:state', lobbyChanged);
       for (const [event, listener] of handlers) socket.off(event, listener);
-      if (!options.socket) socket.disconnect();
+      if (!options.socket && !options.socketFactory) socket.disconnect();
     }
   }
   function end(code?: string) {
@@ -116,13 +127,23 @@ export function watchContext(options: Options) {
     if (remaining <= 0) end('ROOM_EXPIRED');
     else expiryTimer = setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
   }
-  async function refresh() {
+  async function refresh(background = false) {
     if (!current()) return;
+    // Presence updates must neither interrupt recovery nor lock an editable form.
+    if (background && (controller || store.getState().reconnecting)) {
+      backgroundPending = true;
+      return;
+    }
+    if (!background) {
+      clearTimeout(backgroundTimer);
+      backgroundTimer = undefined;
+      backgroundPending = false;
+    }
     controller?.abort();
     clearTimeout(requestTimer);
     const request = new AbortController();
     controller = request;
-    store.getState().setRecovering(true);
+    if (!background) store.getState().setRecovering(true);
     const stamp = revision;
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -151,6 +172,7 @@ export function watchContext(options: Options) {
       deadline = Date.parse(lobby.room.expiresAt);
       checkExpiry();
       if (!current()) return;
+      options.onLobbyState?.(lobby);
       store.getState().recover(scope, state);
       if (state.round?.phase !== 'COLLECTING' || state.round.roundNo !== failedRound)
         failedRound = undefined;
@@ -167,6 +189,7 @@ export function watchContext(options: Options) {
       if (controller === request) {
         controller = undefined;
         if (!stopped && store.getState().scope === scope) store.getState().setRecovering(false);
+        if (backgroundPending) scheduleBackground();
       }
     }
   }
@@ -174,11 +197,25 @@ export function watchContext(options: Options) {
     revision++;
     void refresh();
   }
+  function scheduleBackground() {
+    backgroundPending = true;
+    if (stopped || backgroundTimer) return;
+    // Coalesce Lobby and context presence events. Events arriving during an active
+    // request queue one follow-up instead of aborting it repeatedly under churn.
+    backgroundTimer = setTimeout(() => {
+      backgroundTimer = undefined;
+      if (!current() || controller || store.getState().reconnecting) return;
+      backgroundPending = false;
+      revision++;
+      void refresh(true);
+    }, 250);
+  }
   function accept<T>(
     schema: z.ZodType<T>,
     payload: unknown,
     round: (value: T) => number | undefined,
     onAccepted?: (value: T) => void,
+    background?: (value: T) => boolean,
   ) {
     if (!current()) return;
     const parsed = schema.safeParse(payload);
@@ -190,13 +227,30 @@ export function watchContext(options: Options) {
     const active = store.getState().state?.round?.roundNo;
     if (incoming !== undefined && active !== undefined && incoming < active) return;
     onAccepted?.(parsed.data);
-    resync();
+    if (background?.(parsed.data)) scheduleBackground();
+    else resync();
   }
   const handlers: [keyof ContextServerToClientEvents, (payload: unknown) => void][] = [
     ['context:started', (p) => accept(contextStartedSchema, p, (v) => v.status.round.roundNo)],
     [
       'context:status-changed',
-      (p) => accept(contextStatusChangedSchema, p, (v) => v.status.round.roundNo),
+      (p) =>
+        accept(
+          contextStatusChangedSchema,
+          p,
+          (v) => v.status.round.roundNo,
+          undefined,
+          (v) => {
+            const live = store.getState().state;
+            return (
+              ['PARTICIPANT_DISCONNECTED', 'PARTICIPANT_RECONNECTED'].includes(v.lastEvent.type) &&
+              live?.round?.roundNo === v.status.round.roundNo &&
+              live.round.phase === v.status.round.phase &&
+              (!live.me.inRound ||
+                v.status.participants.some((p) => p.participantId === session.participantId))
+            );
+          },
+        ),
     ],
     [
       'context:cancelled',
@@ -296,6 +350,12 @@ export function watchContext(options: Options) {
   function roomExpired(payload: unknown) {
     roomEnded(payload, 'ROOM_EXPIRED');
   }
+  function lobbyChanged(payload: unknown) {
+    if (!current()) return;
+    const parsed = lobbyStateDtoSchema.safeParse(payload);
+    if (!parsed.success) report('INVALID_RESPONSE');
+    else if (parsed.data.room.roomCode === roomCode) scheduleBackground();
+  }
   function mockFeedback() {
     // Local mock metadata emulates deck:failed; it is never an API response or criteria payload.
     try {
@@ -361,6 +421,7 @@ export function watchContext(options: Options) {
     socket.on('session:ended', sessionEnded);
     socket.on('room:closed', roomClosed);
     socket.on('room:expired', roomExpired);
+    socket.on('lobby:state', lobbyChanged);
     if (!options.socket) socket.connect();
   }
   if (useMock) mockFeedback();
