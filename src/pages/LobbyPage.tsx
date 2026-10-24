@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { getContextState, startContext } from '../api/context';
 import { getLobby, leaveRoom } from '../api/rooms';
@@ -7,6 +7,7 @@ import type { ContextStateDto, LobbyStateDto, WaitingReason } from '../api/types
 import { LeaveRoomDialog, type LeaveMode } from '../components/LeaveRoomDialog';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { env } from '../config/env';
+import { contextRoute } from '../lib/context-routing';
 import { getErrorMessage } from '../lib/errors';
 import { watchLobby } from '../lib/lobby-realtime';
 import { clearSession, getSession, type StoredSession } from '../lib/session';
@@ -19,13 +20,13 @@ const endedRooms = ['ROOM_CLOSED', 'ROOM_EXPIRED'];
 const secondary =
   'min-h-12 rounded-xl border border-line px-4 py-3 font-semibold hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:opacity-60';
 type View = { phase: 'loading' } | { phase: 'ready' } | { phase: 'error'; code: string };
-type EntryState = 'available' | 'in progress' | 'completed' | 'unavailable';
+type EntryState = 'available' | 'in-progress' | 'completed' | 'unavailable';
 
 function entryBadgeStyle(state: EntryState): string {
   switch (state) {
     case 'available':
       return 'bg-accent-50 text-accent-700 border border-accent-200';
-    case 'in progress':
+    case 'in-progress':
       return 'bg-brand-100 text-brand-800 border border-brand-200';
     case 'completed':
       return 'bg-emerald-100 text-emerald-800 border border-emerald-200';
@@ -38,7 +39,7 @@ function entryBadgeLabel(state: EntryState): string {
   switch (state) {
     case 'available':
       return 'Available';
-    case 'in progress':
+    case 'in-progress':
       return 'In Progress';
     case 'completed':
       return 'Completed';
@@ -52,11 +53,12 @@ function getEntryState(
   context: ContextStateDto | null,
   isSessionInProgress: boolean,
 ): EntryState {
-  if (isSessionInProgress) return 'in progress';
-  if (context?.round) {
+  if (isSessionInProgress) return 'in-progress';
+  if (!context) return 'unavailable';
+  if (context.round) {
     if (context.round.phase === 'DECK_READY') return 'completed';
     if (['COLLECTING', 'GENERATING', 'NO_MATCH'].includes(context.round.phase)) {
-      return 'in progress';
+      return 'in-progress';
     }
   }
   if (participantCount >= 3) return 'available';
@@ -109,6 +111,8 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const [reconnecting, setReconnecting] = useState(false);
   const [notice, setNotice] = useState<{ message: string }>();
   const leaveRequest = useRef<AbortController | null>(null);
+  const startRequest = useRef<AbortController | null>(null);
+  const startingRef = useRef(false);
   const copyRequest = useRef(0);
   const finished = useRef(false);
   const liveRevision = useRef(0);
@@ -136,6 +140,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
       finished.current = true;
       controller.abort();
       leaveRequest.current?.abort();
+      startRequest.current?.abort();
       setBusy(false);
       setDialog(null);
       useLobbyStore.getState().reset();
@@ -166,35 +171,33 @@ function Lobby({ roomCode }: { roomCode: string }) {
             } else setView({ phase: 'error', code });
             return;
           }
+          if (contextRes.status === 'rejected') {
+            const cause = contextRes.reason;
+            const code = cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR';
+            if (invalidSessions.includes(code)) {
+              // A stale lookup must not clear a different session saved by another tab.
+              if (getSession(roomCode)?.participantToken === stored.participantToken)
+                clearSession(roomCode);
+              navigate(`/join/${roomCode}`, { replace: true });
+            } else setView({ phase: 'error', code });
+            return;
+          }
           const snapshot = checkedState(lobbyRes.value, roomCode, stored);
           setSession(stored);
           useLobbyStore.getState().setState(snapshot);
 
-          if (contextRes.status === 'fulfilled') {
-            const ctx = contextRes.value;
-            setContextState(ctx);
-            useContextStore
-              .getState()
-              .recover({ roomCode, participantId: stored.participantId }, ctx);
-            if (ctx.round && ctx.me.inRound) {
-              if (ctx.round.phase === 'COLLECTING') {
-                navigate(
-                  ctx.myCriteria?.status === 'SUBMITTED'
-                    ? `/room/${roomCode}/status`
-                    : `/room/${roomCode}/criteria`,
-                  { replace: true },
-                );
-                return;
-              }
-              if (ctx.round.phase === 'DECK_READY') {
-                navigate(`/room/${roomCode}/deck`, { replace: true });
-                return;
-              }
-              if (['GENERATING', 'NO_MATCH'].includes(ctx.round.phase)) {
-                navigate(`/room/${roomCode}/status`, { replace: true });
-                return;
-              }
-            }
+          const ctx = contextRes.value;
+          setContextState(ctx);
+          useContextStore
+            .getState()
+            .recover({ roomCode, participantId: stored.participantId }, ctx);
+          const target = contextRoute(roomCode, ctx);
+          if (
+            target !== `/room/${encodeURIComponent(roomCode)}` &&
+            target !== `/room/${roomCode}`
+          ) {
+            navigate(target, { replace: true });
+            return;
           }
           setView({ phase: 'ready' });
         })
@@ -202,6 +205,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
           if (controller.signal.aborted) return;
           const code = cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR';
           if (invalidSessions.includes(code)) {
+            // A stale lookup must not clear a different session saved by another tab.
             if (getSession(roomCode)?.participantToken === stored.participantToken)
               clearSession(roomCode);
             navigate(`/join/${roomCode}`, { replace: true });
@@ -209,6 +213,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
         });
     return () => {
       controller.abort();
+      startRequest.current?.abort();
       window.removeEventListener('storage', storageChanged);
       useLobbyStore.getState().reset();
     };
@@ -255,24 +260,54 @@ function Lobby({ roomCode }: { roomCode: string }) {
             );
             if (inRound) {
               navigate(`/room/${roomCode}/criteria`);
-            } else {
-              setContextState({
-                round: status.round,
-                status,
-                me: {
-                  participantId: credential.participantId,
-                  role: 'GUEST',
-                  inRound: false,
-                  waitingReason: 'JOINED_DURING_ROUND',
-                },
-                myCriteria: null,
-                deck: null,
-              });
             }
+            void getContextState(roomCode, credential.participantToken)
+              .then((ctx) => {
+                if (finished.current) return;
+                useContextStore
+                  .getState()
+                  .recover({ roomCode, participantId: credential.participantId }, ctx);
+                setContextState(ctx);
+                const target = contextRoute(roomCode, ctx);
+                if (
+                  target !== `/room/${encodeURIComponent(roomCode)}` &&
+                  target !== `/room/${roomCode}`
+                ) {
+                  navigate(target);
+                }
+              })
+              .catch(() => {});
           },
           onContextCancelled: () => {
             if (finished.current) return;
-            setContextState((prev) => (prev ? { ...prev, round: null, status: null } : null));
+            void getContextState(roomCode, credential.participantToken)
+              .then((ctx) => {
+                if (finished.current) return;
+                useContextStore
+                  .getState()
+                  .recover({ roomCode, participantId: credential.participantId }, ctx);
+                setContextState(ctx);
+              })
+              .catch(() => {});
+          },
+          onSync: () => {
+            if (finished.current) return;
+            void getContextState(roomCode, credential.participantToken)
+              .then((ctx) => {
+                if (finished.current) return;
+                useContextStore
+                  .getState()
+                  .recover({ roomCode, participantId: credential.participantId }, ctx);
+                setContextState(ctx);
+                const target = contextRoute(roomCode, ctx);
+                if (
+                  target !== `/room/${encodeURIComponent(roomCode)}` &&
+                  target !== `/room/${roomCode}`
+                ) {
+                  navigate(target);
+                }
+              })
+              .catch(() => {});
           },
         });
     return () => {
@@ -288,9 +323,16 @@ function Lobby({ roomCode }: { roomCode: string }) {
       void getContextState(roomCode, credential.participantToken)
         .then((ctx) => {
           if (finished.current) return;
+          useContextStore
+            .getState()
+            .recover({ roomCode, participantId: credential.participantId }, ctx);
           setContextState(ctx);
-          if (ctx.round?.phase === 'COLLECTING' && ctx.me.inRound) {
-            navigate(`/room/${roomCode}/criteria`);
+          const target = contextRoute(roomCode, ctx);
+          if (
+            target !== `/room/${encodeURIComponent(roomCode)}` &&
+            target !== `/room/${roomCode}`
+          ) {
+            navigate(target);
           }
         })
         .catch(() => {});
@@ -313,6 +355,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
       if (remaining <= 0) {
         finished.current = true;
         leaveRequest.current?.abort();
+        startRequest.current?.abort();
         setBusy(false);
         setDialog(null);
         useLobbyStore.getState().reset();
@@ -340,6 +383,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
   useEffect(
     () => () => {
       leaveRequest.current?.abort();
+      startRequest.current?.abort();
       copyRequest.current++;
     },
     [],
@@ -347,6 +391,8 @@ function Lobby({ roomCode }: { roomCode: string }) {
 
   function terminalError(code: string, credential: StoredSession): boolean {
     if (invalidSessions.includes(code)) {
+      startRequest.current?.abort();
+      leaveRequest.current?.abort();
       if (getSession(roomCode)?.participantToken === credential.participantToken)
         clearSession(roomCode);
       useLobbyStore.getState().reset();
@@ -354,6 +400,8 @@ function Lobby({ roomCode }: { roomCode: string }) {
       return true;
     }
     if (endedRooms.includes(code)) {
+      startRequest.current?.abort();
+      leaveRequest.current?.abort();
       finished.current = true;
       setDialog(null);
       useLobbyStore.getState().reset();
@@ -406,6 +454,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
           )))
     )
       return;
+    startRequest.current?.abort();
     const controller = new AbortController();
     leaveRequest.current = controller;
     setDialog(currentMode);
@@ -479,20 +528,33 @@ function Lobby({ roomCode }: { roomCode: string }) {
   }
 
   async function handleStartContext() {
-    if (!session || starting || isStartDisabled) return;
+    if (!session || startingRef.current || isStartDisabled) return;
+    startingRef.current = true;
     setStarting(true);
     setStartError(undefined);
+    const controller = new AbortController();
+    startRequest.current = controller;
+    const timeout = setTimeout(() => controller.abort('TIMEOUT'), 10_000);
     try {
-      const result = await startContext(roomCode, session.participantToken);
+      const result = await startContext(roomCode, session.participantToken, controller.signal);
+      clearTimeout(timeout);
+      if (controller.signal.aborted || finished.current) return;
       useContextStore
         .getState()
         .recover({ roomCode, participantId: session.participantId }, result);
-      if (result.me.inRound) {
-        navigate(`/room/${roomCode}/criteria`);
-      } else {
-        setContextState(result);
+      setContextState(result);
+      const target = contextRoute(roomCode, result);
+      if (target !== `/room/${encodeURIComponent(roomCode)}` && target !== `/room/${roomCode}`) {
+        navigate(target);
       }
     } catch (cause) {
+      clearTimeout(timeout);
+      if (controller.signal.aborted) {
+        if (controller.signal.reason === 'TIMEOUT' && !finished.current) {
+          setStartError(getErrorMessage('NETWORK_ERROR'));
+        }
+        return;
+      }
       const code = cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR';
       if (invalidSessions.concat(endedRooms).includes(code)) {
         terminalError(code, session);
@@ -500,7 +562,12 @@ function Lobby({ roomCode }: { roomCode: string }) {
         setStartError(getErrorMessage(code));
       }
     } finally {
-      setStarting(false);
+      clearTimeout(timeout);
+      if (startRequest.current === controller) {
+        startRequest.current = null;
+        startingRef.current = false;
+        if (!controller.signal.aborted) setStarting(false);
+      }
     }
   }
 
@@ -532,17 +599,22 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const locationWaitingReason = (
     location.state as { contextWaitingReason?: WaitingReason | null } | null
   )?.contextWaitingReason;
-  const isSessionInProgress = Boolean(
-    locationWaitingReason ||
-    (contextState?.round &&
-      !contextState?.me.inRound &&
-      ['COLLECTING', 'GENERATING', 'NO_MATCH'].includes(contextState.round.phase)),
-  );
+  const isSessionInProgress = contextState
+    ? Boolean(
+        contextState.round &&
+        !contextState.me.inRound &&
+        ['COLLECTING', 'GENERATING', 'NO_MATCH'].includes(contextState.round.phase),
+      )
+    : Boolean(locationWaitingReason);
   const participantCount = state?.participants.length ?? 0;
   const entryState = getEntryState(participantCount, contextState, isSessionInProgress);
   const isHost = me?.role === 'HOST';
   const isStartDisabled =
-    participantCount < 3 || entryState === 'in progress' || entryState === 'completed';
+    !contextState ||
+    participantCount < 3 ||
+    reconnecting ||
+    entryState === 'in-progress' ||
+    entryState === 'completed';
   const startReason =
     participantCount < 3
       ? 'At least 3 participants are required to start context collection.'
@@ -661,12 +733,23 @@ function Lobby({ roomCode }: { roomCode: string }) {
             {isSessionInProgress ? (
               <div
                 data-testid="session-in-progress"
-                className="rounded-2xl border border-line bg-brand-50 p-4 space-y-2"
+                className="space-y-3 rounded-2xl border border-line bg-brand-50 p-4"
               >
-                <h2 className="text-lg font-bold">Session in progress</h2>
-                <p className="text-sm text-muted">
-                  A round is in progress – you will join the next one.
-                </p>
+                <div>
+                  <h2 className="text-lg font-bold">Session in progress</h2>
+                  <p className="text-sm text-muted">
+                    A round is in progress – you will join the next one.
+                  </p>
+                </div>
+                {isHost && (
+                  <Link
+                    to={`/room/${roomCode}/status?view=true`}
+                    data-testid="view-group-status-button"
+                    className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-brand-500 px-4 py-3 font-semibold text-on-brand hover:bg-brand-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
+                  >
+                    View Group Status
+                  </Link>
+                )}
               </div>
             ) : isHost ? (
               <div className="space-y-2">

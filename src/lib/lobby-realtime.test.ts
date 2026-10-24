@@ -24,6 +24,7 @@ const onReconnecting = vi.fn();
 const onNotice = vi.fn();
 const onContextStarted = vi.fn();
 const onContextCancelled = vi.fn();
+const onSync = vi.fn();
 beforeEach(async () => {
   localStorage.clear();
   mockRoomStore.reset();
@@ -49,6 +50,7 @@ function start() {
     onNotice,
     onContextStarted,
     onContextCancelled,
+    onSync,
   });
   return stop;
 }
@@ -300,5 +302,10 @@ describe('Lobby realtime lifecycle', () => {
     start();
     socket.server('context:cancelled', { roundNo: 1 });
     expect(onContextCancelled).toHaveBeenCalledWith({ roundNo: 1 });
+  });
+  it('calls onSync callback when socket sync is triggered', () => {
+    start();
+    socket.server('connect');
+    expect(onSync).toHaveBeenCalled();
   });
 });

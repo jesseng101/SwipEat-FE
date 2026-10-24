@@ -69,7 +69,7 @@ afterEach(() => {
   env.useMock = false;
 });
 
-function setup(initialPath: string, strict = false) {
+function setup(initialPath: string | { pathname: string; state?: unknown }, strict = false) {
   const router = createMemoryRouter(routes, { initialEntries: [initialPath] });
   const content = <RouterProvider router={router} />;
   return { router, ...render(strict ? <StrictMode>{content}</StrictMode> : content) };
@@ -151,8 +151,8 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
         status: 'ACTIVE',
         maxParticipants: 10,
         participantCount: 2,
-        createdAt: '2026-10-22T00:00:00Z',
-        expiresAt: '2026-10-23T00:00:00Z',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       },
       participants: [
         {
@@ -173,6 +173,18 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
       lastEvent: { type: 'SNAPSHOT' },
     };
     vi.spyOn(rooms, 'getLobby').mockResolvedValue(lobbyWithGuest);
+    vi.spyOn(contextApi, 'getContextState').mockResolvedValue({
+      round: null,
+      me: {
+        participantId: soloGuestSession.participantId,
+        role: 'GUEST',
+        inRound: false,
+        waitingReason: null,
+      },
+      status: null,
+      myCriteria: null,
+      deck: null,
+    });
 
     setup('/room/AB12CD');
 
@@ -266,7 +278,7 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
 
     const badge = screen.getByTestId('context-entry-badge');
     expect(badge).toHaveTextContent(/in progress/i);
-    expect(badge).toHaveAttribute('data-state', 'in progress');
+    expect(badge).toHaveAttribute('data-state', 'in-progress');
 
     const sessionInProgress = screen.getByTestId('session-in-progress');
     expect(sessionInProgress).toBeInTheDocument();
@@ -274,6 +286,7 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     expect(sessionInProgress).toHaveTextContent(
       /a round is in progress – you will join the next one/i,
     );
+    expect(screen.queryByTestId('view-group-status-button')).not.toBeInTheDocument();
 
     expect(screen.queryByTestId('start-context-button')).not.toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/room/FIVE00');
@@ -346,6 +359,137 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
 
     const badge = screen.getByTestId('context-entry-badge');
     expect(badge).toHaveTextContent(/available/i);
+  });
+
+  it('Host outside the round sees "View Group Status" action and can navigate to status with view=true (§3.4, §6.9, §10.2)', async () => {
+    saveSession('FIVE00', hostSession);
+
+    const activeRoundState: ContextStateDto = {
+      round: { roundNo: 1, phase: 'COLLECTING', startedAt: '2026-10-22T00:00:00Z' },
+      me: {
+        participantId: hostSession.participantId,
+        role: 'HOST',
+        inRound: false,
+        waitingReason: 'JOINED_DURING_ROUND',
+      },
+      status: {
+        round: { roundNo: 1, phase: 'COLLECTING', startedAt: '2026-10-22T00:00:00Z' },
+        participants: [
+          {
+            participantId: guestSession.participantId,
+            nickname: 'Guest',
+            role: 'GUEST',
+            criteriaStatus: 'NOT_STARTED',
+            connectionStatus: 'CONNECTED',
+          },
+        ],
+        totalCount: 1,
+        submittedCount: 0,
+        pendingCount: 1,
+        canGenerate: false,
+        requiresConfirmation: false,
+        blockingReason: null,
+      },
+      myCriteria: null,
+      deck: null,
+    };
+
+    vi.spyOn(contextApi, 'getContextState').mockResolvedValue(activeRoundState);
+
+    const { router } = setup('/room/FIVE00');
+
+    expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
+
+    const viewStatusButton = screen.getByTestId('view-group-status-button');
+    expect(viewStatusButton).toBeInTheDocument();
+    expect(viewStatusButton).toHaveTextContent(/view group status/i);
+    expect(viewStatusButton).toHaveAttribute('href', '/room/FIVE00/status?view=true');
+
+    fireEvent.click(viewStatusButton);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/room/FIVE00/status');
+      expect(router.state.location.search).toBe('?view=true');
+    });
+  });
+
+  it('stale location.state.contextWaitingReason does not keep Lobby stuck in Session in progress once contextState loads without round', async () => {
+    saveSession('FIVE00', hostSession);
+
+    const noRoundState: ContextStateDto = {
+      round: null,
+      me: {
+        participantId: hostSession.participantId,
+        role: 'HOST',
+        inRound: false,
+        waitingReason: null,
+      },
+      status: null,
+      myCriteria: null,
+      deck: null,
+    };
+
+    vi.spyOn(contextApi, 'getContextState').mockResolvedValue(noRoundState);
+
+    setup({
+      pathname: '/room/FIVE00',
+      state: { contextWaitingReason: 'JOINED_DURING_ROUND' },
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
+
+    expect(screen.queryByTestId('session-in-progress')).not.toBeInTheDocument();
+    const badge = screen.getByTestId('context-entry-badge');
+    expect(badge).toHaveTextContent(/available/i);
+    expect(badge).toHaveAttribute('data-state', 'available');
+
+    const startButton = screen.getByTestId('start-context-button');
+    expect(startButton).toBeEnabled();
+  });
+
+  it('renders retryable error when getContextState fails to load on initial mount', async () => {
+    saveSession('FIVE00', hostSession);
+    vi.spyOn(contextApi, 'getContextState').mockRejectedValue(
+      new ApiError('NETWORK_ERROR', 'Network connection failed.', 0),
+    );
+
+    setup('/room/FIVE00');
+
+    expect(await screen.findByText('Unable to load lobby')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('disables Start Context Collection button when socket is reconnecting', async () => {
+    saveSession('FIVE00', hostSession);
+    setup('/room/FIVE00');
+
+    expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
+
+    const startButton = screen.getByTestId('start-context-button');
+    expect(startButton).toBeEnabled();
+
+    act(() => {
+      socket.server('disconnect');
+    });
+
+    expect(startButton).toBeDisabled();
+    expect(screen.getByText(/your room membership is kept briefly/i)).toBeInTheDocument();
+  });
+
+  it('re-syncs context state on socket sync (reconnect / tab visible)', async () => {
+    saveSession('FIVE00', hostSession);
+    const getContextStateSpy = vi.spyOn(contextApi, 'getContextState');
+
+    setup('/room/FIVE00');
+
+    expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
+
+    const initialCallCount = getContextStateSpy.mock.calls.length;
+
+    act(() => {
+      socket.server('connect');
+    });
+
+    expect(getContextStateSpy.mock.calls.length).toBeGreaterThan(initialCallCount);
   });
 
   it('renders correctly and is usable at 375 px mobile viewport width', async () => {

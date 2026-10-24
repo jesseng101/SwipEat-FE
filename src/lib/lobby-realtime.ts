@@ -23,6 +23,7 @@ interface Options {
   onNotice: (notice: { message: string } | { code: string }) => void;
   onContextStarted?: (payload: { status: ContextStatusDto }) => void;
   onContextCancelled?: (payload: { roundNo: number }) => void;
+  onSync?: () => void;
 }
 
 function eventMessage(state: LobbyStateDto): string | undefined {
@@ -60,6 +61,7 @@ export function watchLobby(options: Options): () => void {
     onNotice,
     onContextStarted,
     onContextCancelled,
+    onSync,
   } = options;
   const socket = connectLobby(session.participantToken);
   let stopped = false;
@@ -186,6 +188,7 @@ export function watchLobby(options: Options): () => void {
     syncing = true;
     const stamp = revision;
     const cycle = generation;
+    onSync?.();
     socket.timeout(5_000).emit('lobby:sync', {}, (timeout, payload: unknown) => {
       if (stopped || cycle !== generation) return;
       if (stamp !== revision) {
