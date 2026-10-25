@@ -666,6 +666,28 @@ Start/Generate, Proceed exclusions, Cancel, No Match revision, technical retry, 
 Host transfer, room closure during generation, stale recovery and terminal routing. Real sockets
 and the catalog still require T17 integration checks.
 
+## Context Collection Entry State (T11)
+
+Lobby (`/room/:roomCode`) extends the EPIC 1 Lobby with the context-collection entry state
+(US-01 / FR-01..FR-05, VE-01, VE-02, WF-01):
+
+- **Host 'Start Context Collection' button**: Only visible to the Host. Disabled when `< 3`
+  participants with an accessible explanation ("At least 3 participants are required to start context collection.").
+  Enabled once 3 or more participants join. Clicking triggers `POST /context/start`, recovers state,
+  and navigates the Host to `/room/:roomCode/criteria`.
+- **Guest waiting message**: Non-host participants see "Waiting for the host to start context collection…".
+- **Entry state badge**: Displays alongside the room code with states:
+  - `Available` (`available`): when room has $\ge 3$ participants and no round in progress.
+  - `In Progress` (`in progress`): when context collection, generation, or no-match is ongoing.
+  - `Completed` (`completed`): when the deck is ready (`DECK_READY`).
+  - `Unavailable` (`unavailable`): when $< 3$ participants are present.
+- **Auto-navigation on `context:started`**: Realtime socket event automatically routes round
+  participants to `/room/:roomCode/criteria`.
+- **Late-joining Guest**: A guest joining an active round is excluded from the current round and
+  sees the dedicated "Session in progress" notice ("A round is in progress – you will join the next one")
+  and the "In Progress" badge, remaining in the lobby until the next round.
+- Responsive mobile layout tested and verified at 375 px width.
+
 ## Personal Criteria Form (T12)
 
 `/room/:roomCode/criteria` loads the supported choices from `GET /context/options` and restores

@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
+import { getContextState, startContext } from '../api/context';
 import { getLobby, leaveRoom } from '../api/rooms';
-import type { LobbyStateDto } from '../api/types';
+import type { ContextStateDto, LobbyStateDto } from '../api/types';
 import { LeaveRoomDialog, type LeaveMode } from '../components/LeaveRoomDialog';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { env } from '../config/env';
+import { contextRoute } from '../lib/context-routing';
 import { getErrorMessage } from '../lib/errors';
 import { watchLobby } from '../lib/lobby-realtime';
 import { clearSession, getSession, type StoredSession } from '../lib/session';
@@ -17,6 +19,50 @@ const endedRooms = ['ROOM_CLOSED', 'ROOM_EXPIRED'];
 const secondary =
   'min-h-12 rounded-xl border border-line px-4 py-3 font-semibold hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:opacity-60';
 type View = { phase: 'loading' } | { phase: 'ready' } | { phase: 'error'; code: string };
+type EntryState = 'available' | 'in-progress' | 'completed' | 'unavailable';
+
+function entryBadgeStyle(state: EntryState): string {
+  switch (state) {
+    case 'available':
+      return 'bg-accent-50 text-accent-700 border border-accent-200';
+    case 'in-progress':
+      return 'bg-brand-100 text-brand-800 border border-brand-200';
+    case 'completed':
+      return 'bg-emerald-100 text-emerald-800 border border-emerald-200';
+    case 'unavailable':
+      return 'bg-field text-muted border border-line';
+  }
+}
+
+function entryBadgeLabel(state: EntryState): string {
+  switch (state) {
+    case 'available':
+      return 'Available';
+    case 'in-progress':
+      return 'In Progress';
+    case 'completed':
+      return 'Completed';
+    case 'unavailable':
+      return 'Unavailable';
+  }
+}
+
+function getEntryState(
+  participantCount: number,
+  context: ContextStateDto | null,
+  isSessionInProgress: boolean,
+): EntryState {
+  if (isSessionInProgress) return 'in-progress';
+  if (!context) return 'unavailable';
+  if (context.round) {
+    if (context.round.phase === 'DECK_READY') return 'completed';
+    if (['COLLECTING', 'GENERATING', 'NO_MATCH'].includes(context.round.phase)) {
+      return 'in-progress';
+    }
+  }
+  if (participantCount >= 3) return 'available';
+  return 'unavailable';
+}
 
 function modeFor(state: LobbyStateDto, id: string): LeaveMode {
   const me = state.participants.find((person) => person.participantId === id);
@@ -48,6 +94,10 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const navigate = useNavigate();
   const state = useLobbyStore((store) => store.state);
   const [session, setSession] = useState<StoredSession | null>(null);
+  const [contextState, setContextState] = useState<ContextStateDto | null>(null);
+  const [contextLoadError, setContextLoadError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string>();
   const [view, setView] = useState<View>({ phase: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [dialog, setDialog] = useState<LeaveMode | null>(null);
@@ -60,6 +110,10 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const [reconnecting, setReconnecting] = useState(false);
   const [notice, setNotice] = useState<{ message: string }>();
   const leaveRequest = useRef<AbortController | null>(null);
+  const startRequest = useRef<AbortController | null>(null);
+  const contextSyncRequest = useRef<AbortController | null>(null);
+  const contextRevision = useRef(0);
+  const startingRef = useRef(false);
   const copyRequest = useRef(0);
   const finished = useRef(false);
   const liveRevision = useRef(0);
@@ -68,6 +122,75 @@ function Lobby({ roomCode }: { roomCode: string }) {
     dialog && !busy && session && state?.room.roomCode === roomCode
       ? modeFor(state, session.participantId)
       : dialog;
+
+  const applyContextNavigation = useCallback(
+    (ctx: ContextStateDto, replace = true): boolean => {
+      const target = contextRoute(roomCode, ctx);
+      if (target !== `/room/${encodeURIComponent(roomCode)}` && target !== `/room/${roomCode}`) {
+        navigate(target, { replace });
+        return true;
+      }
+      return false;
+    },
+    [roomCode, navigate],
+  );
+
+  const terminalError = useCallback(
+    (code: string, credential: StoredSession): boolean => {
+      if (invalidSessions.includes(code)) {
+        contextSyncRequest.current?.abort();
+        startRequest.current?.abort();
+        leaveRequest.current?.abort();
+        if (getSession(roomCode)?.participantToken === credential.participantToken)
+          clearSession(roomCode);
+        useLobbyStore.getState().reset();
+        navigate(`/join/${roomCode}`, { replace: true });
+        return true;
+      }
+      if (endedRooms.includes(code)) {
+        contextSyncRequest.current?.abort();
+        startRequest.current?.abort();
+        leaveRequest.current?.abort();
+        finished.current = true;
+        setDialog(null);
+        useLobbyStore.getState().reset();
+        setView({ phase: 'error', code });
+        return true;
+      }
+      return false;
+    },
+    [roomCode, navigate],
+  );
+
+  const syncContext = useCallback(
+    async (credential: StoredSession) => {
+      if (finished.current) return;
+      contextSyncRequest.current?.abort();
+      const controller = new AbortController();
+      contextSyncRequest.current = controller;
+      const revision = ++contextRevision.current;
+
+      try {
+        const ctx = await getContextState(roomCode, credential.participantToken, controller.signal);
+        if (controller.signal.aborted || finished.current || revision !== contextRevision.current)
+          return;
+        setContextState(ctx);
+        setContextLoadError(null);
+        applyContextNavigation(ctx, true);
+      } catch (cause) {
+        if (controller.signal.aborted || finished.current || revision !== contextRevision.current)
+          return;
+        const code = cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR';
+        if (terminalError(code, credential)) return;
+        setContextLoadError(getErrorMessage(code));
+      } finally {
+        if (contextSyncRequest.current === controller) {
+          contextSyncRequest.current = null;
+        }
+      }
+    },
+    [roomCode, applyContextNavigation, terminalError],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -87,6 +210,8 @@ function Lobby({ roomCode }: { roomCode: string }) {
       finished.current = true;
       controller.abort();
       leaveRequest.current?.abort();
+      startRequest.current?.abort();
+      contextSyncRequest.current?.abort();
       setBusy(false);
       setDialog(null);
       useLobbyStore.getState().reset();
@@ -95,17 +220,53 @@ function Lobby({ roomCode }: { roomCode: string }) {
     window.addEventListener('storage', storageChanged);
     if (!stored) navigate(`/join/${roomCode}`, { replace: true });
     else
-      void getLobby(roomCode, stored.participantToken, controller.signal)
-        .then((payload) => {
+      void Promise.allSettled([
+        getLobby(roomCode, stored.participantToken, controller.signal),
+        getContextState(roomCode, stored.participantToken, controller.signal),
+      ])
+        .then(([lobbyRes, contextRes]) => {
           if (controller.signal.aborted) return;
           const current = getSession(roomCode);
           if (current?.participantToken !== stored.participantToken) {
             navigate(current ? `/join/${roomCode}` : '/', { replace: true });
             return;
           }
-          const snapshot = checkedState(payload, roomCode, stored);
+          if (lobbyRes.status === 'rejected') {
+            const cause = lobbyRes.reason;
+            const code = cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR';
+            if (invalidSessions.includes(code)) {
+              // A stale lookup must not clear a different session saved by another tab.
+              if (getSession(roomCode)?.participantToken === stored.participantToken)
+                clearSession(roomCode);
+              navigate(`/join/${roomCode}`, { replace: true });
+            } else setView({ phase: 'error', code });
+            return;
+          }
+          if (contextRes.status === 'rejected') {
+            const cause = contextRes.reason;
+            const code = cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR';
+            if (invalidSessions.includes(code)) {
+              if (getSession(roomCode)?.participantToken === stored.participantToken)
+                clearSession(roomCode);
+              navigate(`/join/${roomCode}`, { replace: true });
+              return;
+            }
+            if (endedRooms.includes(code)) {
+              setView({ phase: 'error', code });
+              return;
+            }
+            setContextLoadError(getErrorMessage(code));
+          }
+          const snapshot = checkedState(lobbyRes.value, roomCode, stored);
           setSession(stored);
           useLobbyStore.getState().setState(snapshot);
+
+          if (contextRes.status === 'fulfilled') {
+            const ctx = contextRes.value;
+            setContextState(ctx);
+            setContextLoadError(null);
+            if (applyContextNavigation(ctx, true)) return;
+          }
           setView({ phase: 'ready' });
         })
         .catch((cause: unknown) => {
@@ -120,10 +281,12 @@ function Lobby({ roomCode }: { roomCode: string }) {
         });
     return () => {
       controller.abort();
+      startRequest.current?.abort();
+      contextSyncRequest.current?.abort();
       window.removeEventListener('storage', storageChanged);
       useLobbyStore.getState().reset();
     };
-  }, [roomCode, attempt, navigate]);
+  }, [roomCode, attempt, navigate, applyContextNavigation]);
 
   useEffect(() => {
     if (view.phase !== 'ready' || !session) return;
@@ -132,6 +295,8 @@ function Lobby({ roomCode }: { roomCode: string }) {
       if (finished.current) return;
       finished.current = true;
       leaveRequest.current?.abort();
+      startRequest.current?.abort();
+      contextSyncRequest.current?.abort();
       setBusy(false);
       setDialog(null);
       useLobbyStore.getState().reset();
@@ -159,11 +324,32 @@ function Lobby({ roomCode }: { roomCode: string }) {
             if (!finished.current)
               setNotice({ message: 'code' in event ? getErrorMessage(event.code) : event.message });
           },
+          onContextStarted: () => {
+            void syncContext(credential);
+          },
+          onContextCancelled: () => {
+            void syncContext(credential);
+          },
+          onSync: () => {
+            void syncContext(credential);
+          },
         });
     return () => {
       stop?.();
     };
-  }, [view.phase, session, roomCode, navigate]);
+  }, [view.phase, session, roomCode, navigate, syncContext]);
+
+  useEffect(() => {
+    if (!session || view.phase !== 'ready' || !env.useMock) return;
+    const credential = session;
+    function syncMock() {
+      void syncContext(credential);
+    }
+    window.addEventListener('swipeat:mock:context-changed', syncMock);
+    return () => {
+      window.removeEventListener('swipeat:mock:context-changed', syncMock);
+    };
+  }, [session, view.phase, syncContext]);
 
   const expiresAt = state?.room.roomCode === roomCode ? state.room.expiresAt : undefined;
   useEffect(() => {
@@ -177,6 +363,8 @@ function Lobby({ roomCode }: { roomCode: string }) {
       if (remaining <= 0) {
         finished.current = true;
         leaveRequest.current?.abort();
+        startRequest.current?.abort();
+        contextSyncRequest.current?.abort();
         setBusy(false);
         setDialog(null);
         useLobbyStore.getState().reset();
@@ -204,28 +392,12 @@ function Lobby({ roomCode }: { roomCode: string }) {
   useEffect(
     () => () => {
       leaveRequest.current?.abort();
+      startRequest.current?.abort();
+      contextSyncRequest.current?.abort();
       copyRequest.current++;
     },
     [],
   );
-
-  function terminalError(code: string, credential: StoredSession): boolean {
-    if (invalidSessions.includes(code)) {
-      if (getSession(roomCode)?.participantToken === credential.participantToken)
-        clearSession(roomCode);
-      useLobbyStore.getState().reset();
-      navigate(`/join/${roomCode}`, { replace: true });
-      return true;
-    }
-    if (endedRooms.includes(code)) {
-      finished.current = true;
-      setDialog(null);
-      useLobbyStore.getState().reset();
-      setView({ phase: 'error', code });
-      return true;
-    }
-    return false;
-  }
 
   async function refreshMembers(controller: AbortController, credential: StoredSession) {
     const revision = liveRevision.current;
@@ -270,6 +442,8 @@ function Lobby({ roomCode }: { roomCode: string }) {
           )))
     )
       return;
+    startRequest.current?.abort();
+    contextSyncRequest.current?.abort();
     const controller = new AbortController();
     leaveRequest.current = controller;
     setDialog(currentMode);
@@ -342,6 +516,48 @@ function Lobby({ roomCode }: { roomCode: string }) {
     }
   }
 
+  async function handleStartContext() {
+    if (!session || startingRef.current || isStartDisabled) return;
+    startingRef.current = true;
+    setStarting(true);
+    setStartError(undefined);
+    const controller = new AbortController();
+    startRequest.current = controller;
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort('TIMEOUT');
+    }, 10_000);
+    try {
+      const result = await startContext(roomCode, session.participantToken, controller.signal);
+      clearTimeout(timeout);
+      if (controller.signal.aborted || finished.current) return;
+      setContextState(result);
+      applyContextNavigation(result, true);
+    } catch (cause) {
+      clearTimeout(timeout);
+      if (controller.signal.aborted) {
+        if (controller.signal.reason === 'TIMEOUT' && !finished.current) {
+          setStartError(getErrorMessage('NETWORK_ERROR'));
+        }
+        return;
+      }
+      const code = cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR';
+      if (invalidSessions.concat(endedRooms).includes(code)) {
+        terminalError(code, session);
+      } else {
+        setStartError(getErrorMessage(code));
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (startRequest.current === controller) {
+        startRequest.current = null;
+        startingRef.current = false;
+        if (!controller.signal.aborted || timedOut) setStarting(false);
+      }
+    }
+  }
+
   if (view.phase === 'error')
     return (
       <RoomErrorState
@@ -367,6 +583,28 @@ function Lobby({ roomCode }: { roomCode: string }) {
           person.participantId !== session.participantId && person.connectionStatus === 'CONNECTED',
       )
     : [];
+  const isSessionInProgress = Boolean(
+    contextState?.round &&
+    !contextState.me.inRound &&
+    ['COLLECTING', 'GENERATING', 'NO_MATCH'].includes(contextState.round.phase),
+  );
+  const isRoundCompleted = Boolean(
+    contextState?.round?.phase === 'DECK_READY' && !contextState.me.inRound,
+  );
+  const participantCount = state?.participants.length ?? 0;
+  const entryState = getEntryState(participantCount, contextState, isSessionInProgress);
+  const isHost = me?.role === 'HOST';
+  const isStartDisabled =
+    !contextState ||
+    participantCount < 3 ||
+    reconnecting ||
+    entryState === 'in-progress' ||
+    entryState === 'completed';
+  const startReason =
+    participantCount < 3
+      ? 'At least 3 participants are required to start context collection.'
+      : undefined;
+
   return (
     <section
       className="flex min-h-[calc(100dvh-6.5rem)] flex-col gap-6"
@@ -391,9 +629,18 @@ function Lobby({ roomCode }: { roomCode: string }) {
               {notice.message}
             </p>
           )}
-          <p className="text-2xl font-extrabold tracking-tight">
-            Room <span className="font-mono text-3xl tracking-wider">{state.room.roomCode}</span>
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-2xl font-extrabold tracking-tight">
+              Room <span className="font-mono text-3xl tracking-wider">{state.room.roomCode}</span>
+            </p>
+            <span
+              data-testid="context-entry-badge"
+              data-state={entryState}
+              className={`rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider ${entryBadgeStyle(entryState)}`}
+            >
+              {entryBadgeLabel(entryState)}
+            </span>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
@@ -467,9 +714,105 @@ function Lobby({ roomCode }: { roomCode: string }) {
               ? 'Room is full.'
               : 'Waiting for participants…'}
           </p>
+          <div className="space-y-3 mt-auto">
+            {contextLoadError && (
+              <div
+                role="alert"
+                data-testid="context-load-error"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-brand-50 p-3 text-sm text-danger-600"
+              >
+                <span>Could not load context state: {contextLoadError}</span>
+                <button
+                  type="button"
+                  className="font-semibold underline hover:no-underline focus-visible:outline-2 focus-visible:outline-brand-800"
+                  onClick={() => {
+                    if (session) void syncContext(session);
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {isSessionInProgress ? (
+              <div
+                data-testid="session-in-progress"
+                className="space-y-3 rounded-2xl border border-line bg-brand-50 p-4"
+              >
+                <div>
+                  <h2 className="text-lg font-bold">Session in progress</h2>
+                  <p className="text-sm text-muted">
+                    A round is in progress – you will join the next one.
+                  </p>
+                </div>
+                {isHost && (
+                  <Link
+                    to={`/room/${roomCode}/status?view=true`}
+                    data-testid="view-group-status-button"
+                    className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-brand-500 px-4 py-3 font-semibold text-on-brand hover:bg-brand-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
+                  >
+                    View Group Status
+                  </Link>
+                )}
+              </div>
+            ) : isRoundCompleted ? (
+              <div
+                data-testid="round-completed"
+                className="space-y-3 rounded-2xl border border-line bg-brand-50 p-4"
+              >
+                <div>
+                  <h2 className="text-lg font-bold">Round completed</h2>
+                  <p className="text-sm text-muted">
+                    Round completed – you will join the next one.
+                  </p>
+                </div>
+                {isHost && (
+                  <Link
+                    to={`/room/${roomCode}/status?view=true`}
+                    data-testid="view-group-status-button"
+                    className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-brand-500 px-4 py-3 font-semibold text-on-brand hover:bg-brand-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
+                  >
+                    View Group Status
+                  </Link>
+                )}
+              </div>
+            ) : isHost ? (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  data-testid="start-context-button"
+                  disabled={isStartDisabled || starting}
+                  aria-describedby={
+                    isStartDisabled && startReason ? 'start-context-reason' : undefined
+                  }
+                  onClick={() => void handleStartContext()}
+                  className="min-h-12 w-full rounded-xl bg-brand-500 px-4 py-3 font-semibold text-on-brand hover:bg-brand-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:opacity-60"
+                >
+                  {starting ? 'Starting context collection…' : 'Start Context Collection'}
+                </button>
+                {isStartDisabled && startReason && (
+                  <p id="start-context-reason" role="status" className="text-sm text-muted">
+                    {startReason}
+                  </p>
+                )}
+                {startError && (
+                  <p role="alert" className="text-sm text-danger-600">
+                    {startError}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p
+                role="status"
+                data-testid="guest-waiting-message"
+                className="rounded-xl border border-line bg-field px-4 py-3 text-sm text-muted"
+              >
+                Waiting for the host to start context collection…
+              </p>
+            )}
+          </div>
           <button
             type="button"
-            className={`${secondary} mt-auto w-full`}
+            className={`${secondary} w-full`}
             disabled={!me}
             onClick={() => {
               setDialog(modeFor(state, session.participantId));
