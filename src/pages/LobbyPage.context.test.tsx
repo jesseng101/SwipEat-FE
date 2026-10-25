@@ -198,6 +198,69 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
 
   it('auto-navigates round participants to the criteria form on context:started event (FR-04, FR-05)', async () => {
     saveSession('FIVE00', guestSession);
+
+    const activeRoundState: ContextStateDto = {
+      round: { roundNo: 1, phase: 'COLLECTING', startedAt: '2026-10-22T00:00:00Z' },
+      me: {
+        participantId: guestSession.participantId,
+        role: 'GUEST',
+        inRound: true,
+        waitingReason: null,
+      },
+      status: {
+        round: { roundNo: 1, phase: 'COLLECTING', startedAt: '2026-10-22T00:00:00Z' },
+        participants: [
+          {
+            participantId: hostSession.participantId,
+            nickname: 'Host',
+            role: 'HOST',
+            criteriaStatus: 'NOT_STARTED',
+            connectionStatus: 'CONNECTED',
+          },
+          {
+            participantId: guestSession.participantId,
+            nickname: 'Guest',
+            role: 'GUEST',
+            criteriaStatus: 'NOT_STARTED',
+            connectionStatus: 'CONNECTED',
+          },
+        ],
+        totalCount: 2,
+        submittedCount: 0,
+        pendingCount: 2,
+        canGenerate: false,
+        requiresConfirmation: false,
+        blockingReason: null,
+      },
+      myCriteria: {
+        status: 'DRAFT',
+        version: 1,
+        submittedAt: null,
+        updatedAt: '2026-10-22T00:00:00Z',
+        radiusKm: null,
+        budget: null,
+        cuisines: [],
+        dietary: [],
+        allergies: [],
+      },
+      deck: null,
+    };
+
+    vi.spyOn(contextApi, 'getContextState')
+      .mockResolvedValueOnce({
+        round: null,
+        me: {
+          participantId: guestSession.participantId,
+          role: 'GUEST',
+          inRound: false,
+          waitingReason: null,
+        },
+        status: null,
+        myCriteria: null,
+        deck: null,
+      })
+      .mockResolvedValue(activeRoundState);
+
     const { router } = setup('/room/FIVE00');
 
     expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
@@ -292,7 +355,7 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     expect(router.state.location.pathname).toBe('/room/FIVE00');
   });
 
-  it('renders completed badge when round phase is DECK_READY', async () => {
+  it('renders completed badge and round completed notice when round phase is DECK_READY', async () => {
     saveSession('FIVE00', hostSession);
 
     const deckReadyState: ContextStateDto = {
@@ -326,6 +389,53 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     const badge = screen.getByTestId('context-entry-badge');
     expect(badge).toHaveTextContent(/completed/i);
     expect(badge).toHaveAttribute('data-state', 'completed');
+
+    const roundCompletedNotice = screen.getByTestId('round-completed');
+    expect(roundCompletedNotice).toBeInTheDocument();
+    expect(roundCompletedNotice).toHaveTextContent(/round completed/i);
+    expect(roundCompletedNotice).toHaveTextContent(/round completed – you will join the next one/i);
+    expect(screen.getByTestId('view-group-status-button')).toBeInTheDocument();
+  });
+
+  it('Guest outside the round sees round completed notice and no view status button when phase is DECK_READY', async () => {
+    saveSession('FIVE00', guestSession);
+
+    const deckReadyState: ContextStateDto = {
+      round: { roundNo: 1, phase: 'DECK_READY', startedAt: '2026-10-22T00:00:00Z' },
+      me: {
+        participantId: guestSession.participantId,
+        role: 'GUEST',
+        inRound: false,
+        waitingReason: 'JOINED_DURING_ROUND',
+      },
+      status: {
+        round: { roundNo: 1, phase: 'DECK_READY', startedAt: '2026-10-22T00:00:00Z' },
+        participants: [],
+        totalCount: 0,
+        submittedCount: 0,
+        pendingCount: 0,
+        canGenerate: false,
+        requiresConfirmation: false,
+        blockingReason: null,
+      },
+      myCriteria: null,
+      deck: null,
+    };
+
+    vi.spyOn(contextApi, 'getContextState').mockResolvedValue(deckReadyState);
+
+    setup('/room/FIVE00');
+
+    expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
+
+    const badge = screen.getByTestId('context-entry-badge');
+    expect(badge).toHaveTextContent(/completed/i);
+    expect(badge).toHaveAttribute('data-state', 'completed');
+
+    const roundCompletedNotice = screen.getByTestId('round-completed');
+    expect(roundCompletedNotice).toBeInTheDocument();
+    expect(roundCompletedNotice).toHaveTextContent(/round completed/i);
+    expect(screen.queryByTestId('view-group-status-button')).not.toBeInTheDocument();
   });
 
   it('shows safe error message and re-enables button if startContext fails with an API error (VE-01)', async () => {
@@ -345,6 +455,42 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
       /at least 3 participants are required/i,
     );
     expect(startButton).toBeEnabled();
+  });
+
+  it('resets starting state and re-enables Start button after 10 s timeout (Must fix 1)', async () => {
+    saveSession('FIVE00', hostSession);
+    vi.spyOn(contextApi, 'startContext').mockImplementation(
+      (_roomCode, _token, signal) =>
+        new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => {
+            reject(new DOMException('This operation was aborted', 'AbortError'));
+          });
+        }),
+    );
+
+    setup('/room/FIVE00');
+
+    expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
+    const startButton = screen.getByTestId('start-context-button');
+    expect(startButton).toBeEnabled();
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(startButton);
+
+      expect(startButton).toHaveTextContent('Starting context collection…');
+      expect(startButton).toBeDisabled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      expect(startButton).toHaveTextContent('Start Context Collection');
+      expect(startButton).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('handles context:cancelled by resetting to available/unavailable state', async () => {
@@ -446,16 +592,42 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     expect(startButton).toBeEnabled();
   });
 
-  it('renders retryable error when getContextState fails to load on initial mount', async () => {
+  it('renders lobby and inline retryable error when getContextState fails to load on initial mount (EPIC 1 resilience)', async () => {
     saveSession('FIVE00', hostSession);
-    vi.spyOn(contextApi, 'getContextState').mockRejectedValue(
-      new ApiError('NETWORK_ERROR', 'Network connection failed.', 0),
-    );
+    const getContextStateSpy = vi
+      .spyOn(contextApi, 'getContextState')
+      .mockRejectedValueOnce(new ApiError('NETWORK_ERROR', 'Network connection failed.', 0));
 
     setup('/room/FIVE00');
 
-    expect(await screen.findByText('Unable to load lobby')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
+    expect(screen.getByTestId('context-entry-badge')).toHaveTextContent(/unavailable/i);
+    expect(screen.getByTestId('start-context-button')).toBeDisabled();
+
+    const errorBanner = screen.getByTestId('context-load-error');
+    expect(errorBanner).toHaveTextContent(/could not load context state/i);
+    const retryBtn = screen.getByRole('button', { name: 'Retry' });
+    expect(retryBtn).toBeInTheDocument();
+
+    getContextStateSpy.mockResolvedValueOnce({
+      round: null,
+      me: {
+        participantId: hostSession.participantId,
+        role: 'HOST',
+        inRound: false,
+        waitingReason: null,
+      },
+      status: null,
+      myCriteria: null,
+      deck: null,
+    });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('context-load-error')).not.toBeInTheDocument();
+      expect(screen.getByTestId('context-entry-badge')).toHaveTextContent(/available/i);
+      expect(screen.getByTestId('start-context-button')).toBeEnabled();
+    });
   });
 
   it('disables Start Context Collection button when socket is reconnecting', async () => {

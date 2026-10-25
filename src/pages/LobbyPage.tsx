@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { getContextState, startContext } from '../api/context';
 import { getLobby, leaveRoom } from '../api/rooms';
-import type { ContextStateDto, LobbyStateDto, WaitingReason } from '../api/types';
+import type { ContextStateDto, LobbyStateDto } from '../api/types';
 import { LeaveRoomDialog, type LeaveMode } from '../components/LeaveRoomDialog';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { env } from '../config/env';
@@ -12,7 +12,6 @@ import { getErrorMessage } from '../lib/errors';
 import { watchLobby } from '../lib/lobby-realtime';
 import { clearSession, getSession, type StoredSession } from '../lib/session';
 import { roomCodeSchema } from '../lib/validation';
-import { useContextStore } from '../stores/context';
 import { useLobbyStore } from '../stores/lobby';
 
 const invalidSessions = ['INVALID_SESSION', 'NOT_A_PARTICIPANT'];
@@ -93,10 +92,10 @@ export function LobbyPage() {
 
 function Lobby({ roomCode }: { roomCode: string }) {
   const navigate = useNavigate();
-  const location = useLocation();
   const state = useLobbyStore((store) => store.state);
   const [session, setSession] = useState<StoredSession | null>(null);
   const [contextState, setContextState] = useState<ContextStateDto | null>(null);
+  const [contextLoadError, setContextLoadError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string>();
   const [view, setView] = useState<View>({ phase: 'loading' });
@@ -112,6 +111,8 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const [notice, setNotice] = useState<{ message: string }>();
   const leaveRequest = useRef<AbortController | null>(null);
   const startRequest = useRef<AbortController | null>(null);
+  const contextSyncRequest = useRef<AbortController | null>(null);
+  const contextRevision = useRef(0);
   const startingRef = useRef(false);
   const copyRequest = useRef(0);
   const finished = useRef(false);
@@ -121,6 +122,75 @@ function Lobby({ roomCode }: { roomCode: string }) {
     dialog && !busy && session && state?.room.roomCode === roomCode
       ? modeFor(state, session.participantId)
       : dialog;
+
+  const applyContextNavigation = useCallback(
+    (ctx: ContextStateDto, replace = true): boolean => {
+      const target = contextRoute(roomCode, ctx);
+      if (target !== `/room/${encodeURIComponent(roomCode)}` && target !== `/room/${roomCode}`) {
+        navigate(target, { replace });
+        return true;
+      }
+      return false;
+    },
+    [roomCode, navigate],
+  );
+
+  const terminalError = useCallback(
+    (code: string, credential: StoredSession): boolean => {
+      if (invalidSessions.includes(code)) {
+        contextSyncRequest.current?.abort();
+        startRequest.current?.abort();
+        leaveRequest.current?.abort();
+        if (getSession(roomCode)?.participantToken === credential.participantToken)
+          clearSession(roomCode);
+        useLobbyStore.getState().reset();
+        navigate(`/join/${roomCode}`, { replace: true });
+        return true;
+      }
+      if (endedRooms.includes(code)) {
+        contextSyncRequest.current?.abort();
+        startRequest.current?.abort();
+        leaveRequest.current?.abort();
+        finished.current = true;
+        setDialog(null);
+        useLobbyStore.getState().reset();
+        setView({ phase: 'error', code });
+        return true;
+      }
+      return false;
+    },
+    [roomCode, navigate],
+  );
+
+  const syncContext = useCallback(
+    async (credential: StoredSession) => {
+      if (finished.current) return;
+      contextSyncRequest.current?.abort();
+      const controller = new AbortController();
+      contextSyncRequest.current = controller;
+      const revision = ++contextRevision.current;
+
+      try {
+        const ctx = await getContextState(roomCode, credential.participantToken, controller.signal);
+        if (controller.signal.aborted || finished.current || revision !== contextRevision.current)
+          return;
+        setContextState(ctx);
+        setContextLoadError(null);
+        applyContextNavigation(ctx, true);
+      } catch (cause) {
+        if (controller.signal.aborted || finished.current || revision !== contextRevision.current)
+          return;
+        const code = cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR';
+        if (terminalError(code, credential)) return;
+        setContextLoadError(getErrorMessage(code));
+      } finally {
+        if (contextSyncRequest.current === controller) {
+          contextSyncRequest.current = null;
+        }
+      }
+    },
+    [roomCode, applyContextNavigation, terminalError],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -141,6 +211,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
       controller.abort();
       leaveRequest.current?.abort();
       startRequest.current?.abort();
+      contextSyncRequest.current?.abort();
       setBusy(false);
       setDialog(null);
       useLobbyStore.getState().reset();
@@ -175,29 +246,26 @@ function Lobby({ roomCode }: { roomCode: string }) {
             const cause = contextRes.reason;
             const code = cause instanceof ApiError ? cause.code : 'INTERNAL_ERROR';
             if (invalidSessions.includes(code)) {
-              // A stale lookup must not clear a different session saved by another tab.
               if (getSession(roomCode)?.participantToken === stored.participantToken)
                 clearSession(roomCode);
               navigate(`/join/${roomCode}`, { replace: true });
-            } else setView({ phase: 'error', code });
-            return;
+              return;
+            }
+            if (endedRooms.includes(code)) {
+              setView({ phase: 'error', code });
+              return;
+            }
+            setContextLoadError(getErrorMessage(code));
           }
           const snapshot = checkedState(lobbyRes.value, roomCode, stored);
           setSession(stored);
           useLobbyStore.getState().setState(snapshot);
 
-          const ctx = contextRes.value;
-          setContextState(ctx);
-          useContextStore
-            .getState()
-            .recover({ roomCode, participantId: stored.participantId }, ctx);
-          const target = contextRoute(roomCode, ctx);
-          if (
-            target !== `/room/${encodeURIComponent(roomCode)}` &&
-            target !== `/room/${roomCode}`
-          ) {
-            navigate(target, { replace: true });
-            return;
+          if (contextRes.status === 'fulfilled') {
+            const ctx = contextRes.value;
+            setContextState(ctx);
+            setContextLoadError(null);
+            if (applyContextNavigation(ctx, true)) return;
           }
           setView({ phase: 'ready' });
         })
@@ -214,10 +282,11 @@ function Lobby({ roomCode }: { roomCode: string }) {
     return () => {
       controller.abort();
       startRequest.current?.abort();
+      contextSyncRequest.current?.abort();
       window.removeEventListener('storage', storageChanged);
       useLobbyStore.getState().reset();
     };
-  }, [roomCode, attempt, navigate]);
+  }, [roomCode, attempt, navigate, applyContextNavigation]);
 
   useEffect(() => {
     if (view.phase !== 'ready' || !session) return;
@@ -226,6 +295,8 @@ function Lobby({ roomCode }: { roomCode: string }) {
       if (finished.current) return;
       finished.current = true;
       leaveRequest.current?.abort();
+      startRequest.current?.abort();
+      contextSyncRequest.current?.abort();
       setBusy(false);
       setDialog(null);
       useLobbyStore.getState().reset();
@@ -253,95 +324,32 @@ function Lobby({ roomCode }: { roomCode: string }) {
             if (!finished.current)
               setNotice({ message: 'code' in event ? getErrorMessage(event.code) : event.message });
           },
-          onContextStarted: ({ status }) => {
-            if (finished.current) return;
-            const inRound = status.participants.some(
-              (p) => p.participantId === credential.participantId,
-            );
-            if (inRound) {
-              navigate(`/room/${roomCode}/criteria`);
-            }
-            void getContextState(roomCode, credential.participantToken)
-              .then((ctx) => {
-                if (finished.current) return;
-                useContextStore
-                  .getState()
-                  .recover({ roomCode, participantId: credential.participantId }, ctx);
-                setContextState(ctx);
-                const target = contextRoute(roomCode, ctx);
-                if (
-                  target !== `/room/${encodeURIComponent(roomCode)}` &&
-                  target !== `/room/${roomCode}`
-                ) {
-                  navigate(target);
-                }
-              })
-              .catch(() => {});
+          onContextStarted: () => {
+            void syncContext(credential);
           },
           onContextCancelled: () => {
-            if (finished.current) return;
-            void getContextState(roomCode, credential.participantToken)
-              .then((ctx) => {
-                if (finished.current) return;
-                useContextStore
-                  .getState()
-                  .recover({ roomCode, participantId: credential.participantId }, ctx);
-                setContextState(ctx);
-              })
-              .catch(() => {});
+            void syncContext(credential);
           },
           onSync: () => {
-            if (finished.current) return;
-            void getContextState(roomCode, credential.participantToken)
-              .then((ctx) => {
-                if (finished.current) return;
-                useContextStore
-                  .getState()
-                  .recover({ roomCode, participantId: credential.participantId }, ctx);
-                setContextState(ctx);
-                const target = contextRoute(roomCode, ctx);
-                if (
-                  target !== `/room/${encodeURIComponent(roomCode)}` &&
-                  target !== `/room/${roomCode}`
-                ) {
-                  navigate(target);
-                }
-              })
-              .catch(() => {});
+            void syncContext(credential);
           },
         });
     return () => {
       stop?.();
     };
-  }, [view.phase, session, roomCode, navigate]);
+  }, [view.phase, session, roomCode, navigate, syncContext]);
 
   useEffect(() => {
     if (!session || view.phase !== 'ready' || !env.useMock) return;
     const credential = session;
     function syncMock() {
-      if (finished.current) return;
-      void getContextState(roomCode, credential.participantToken)
-        .then((ctx) => {
-          if (finished.current) return;
-          useContextStore
-            .getState()
-            .recover({ roomCode, participantId: credential.participantId }, ctx);
-          setContextState(ctx);
-          const target = contextRoute(roomCode, ctx);
-          if (
-            target !== `/room/${encodeURIComponent(roomCode)}` &&
-            target !== `/room/${roomCode}`
-          ) {
-            navigate(target);
-          }
-        })
-        .catch(() => {});
+      void syncContext(credential);
     }
     window.addEventListener('swipeat:mock:context-changed', syncMock);
     return () => {
       window.removeEventListener('swipeat:mock:context-changed', syncMock);
     };
-  }, [session, view.phase, roomCode, navigate]);
+  }, [session, view.phase, syncContext]);
 
   const expiresAt = state?.room.roomCode === roomCode ? state.room.expiresAt : undefined;
   useEffect(() => {
@@ -356,6 +364,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
         finished.current = true;
         leaveRequest.current?.abort();
         startRequest.current?.abort();
+        contextSyncRequest.current?.abort();
         setBusy(false);
         setDialog(null);
         useLobbyStore.getState().reset();
@@ -384,32 +393,11 @@ function Lobby({ roomCode }: { roomCode: string }) {
     () => () => {
       leaveRequest.current?.abort();
       startRequest.current?.abort();
+      contextSyncRequest.current?.abort();
       copyRequest.current++;
     },
     [],
   );
-
-  function terminalError(code: string, credential: StoredSession): boolean {
-    if (invalidSessions.includes(code)) {
-      startRequest.current?.abort();
-      leaveRequest.current?.abort();
-      if (getSession(roomCode)?.participantToken === credential.participantToken)
-        clearSession(roomCode);
-      useLobbyStore.getState().reset();
-      navigate(`/join/${roomCode}`, { replace: true });
-      return true;
-    }
-    if (endedRooms.includes(code)) {
-      startRequest.current?.abort();
-      leaveRequest.current?.abort();
-      finished.current = true;
-      setDialog(null);
-      useLobbyStore.getState().reset();
-      setView({ phase: 'error', code });
-      return true;
-    }
-    return false;
-  }
 
   async function refreshMembers(controller: AbortController, credential: StoredSession) {
     const revision = liveRevision.current;
@@ -455,6 +443,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
     )
       return;
     startRequest.current?.abort();
+    contextSyncRequest.current?.abort();
     const controller = new AbortController();
     leaveRequest.current = controller;
     setDialog(currentMode);
@@ -534,19 +523,17 @@ function Lobby({ roomCode }: { roomCode: string }) {
     setStartError(undefined);
     const controller = new AbortController();
     startRequest.current = controller;
-    const timeout = setTimeout(() => controller.abort('TIMEOUT'), 10_000);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort('TIMEOUT');
+    }, 10_000);
     try {
       const result = await startContext(roomCode, session.participantToken, controller.signal);
       clearTimeout(timeout);
       if (controller.signal.aborted || finished.current) return;
-      useContextStore
-        .getState()
-        .recover({ roomCode, participantId: session.participantId }, result);
       setContextState(result);
-      const target = contextRoute(roomCode, result);
-      if (target !== `/room/${encodeURIComponent(roomCode)}` && target !== `/room/${roomCode}`) {
-        navigate(target);
-      }
+      applyContextNavigation(result, true);
     } catch (cause) {
       clearTimeout(timeout);
       if (controller.signal.aborted) {
@@ -566,7 +553,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
       if (startRequest.current === controller) {
         startRequest.current = null;
         startingRef.current = false;
-        if (!controller.signal.aborted) setStarting(false);
+        if (!controller.signal.aborted || timedOut) setStarting(false);
       }
     }
   }
@@ -596,16 +583,14 @@ function Lobby({ roomCode }: { roomCode: string }) {
           person.participantId !== session.participantId && person.connectionStatus === 'CONNECTED',
       )
     : [];
-  const locationWaitingReason = (
-    location.state as { contextWaitingReason?: WaitingReason | null } | null
-  )?.contextWaitingReason;
-  const isSessionInProgress = contextState
-    ? Boolean(
-        contextState.round &&
-        !contextState.me.inRound &&
-        ['COLLECTING', 'GENERATING', 'NO_MATCH'].includes(contextState.round.phase),
-      )
-    : Boolean(locationWaitingReason);
+  const isSessionInProgress = Boolean(
+    contextState?.round &&
+    !contextState.me.inRound &&
+    ['COLLECTING', 'GENERATING', 'NO_MATCH'].includes(contextState.round.phase),
+  );
+  const isRoundCompleted = Boolean(
+    contextState?.round?.phase === 'DECK_READY' && !contextState.me.inRound,
+  );
   const participantCount = state?.participants.length ?? 0;
   const entryState = getEntryState(participantCount, contextState, isSessionInProgress);
   const isHost = me?.role === 'HOST';
@@ -730,6 +715,24 @@ function Lobby({ roomCode }: { roomCode: string }) {
               : 'Waiting for participants…'}
           </p>
           <div className="space-y-3 mt-auto">
+            {contextLoadError && (
+              <div
+                role="alert"
+                data-testid="context-load-error"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-brand-50 p-3 text-sm text-danger-600"
+              >
+                <span>Could not load context state: {contextLoadError}</span>
+                <button
+                  type="button"
+                  className="font-semibold underline hover:no-underline focus-visible:outline-2 focus-visible:outline-brand-800"
+                  onClick={() => {
+                    if (session) void syncContext(session);
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
             {isSessionInProgress ? (
               <div
                 data-testid="session-in-progress"
@@ -739,6 +742,27 @@ function Lobby({ roomCode }: { roomCode: string }) {
                   <h2 className="text-lg font-bold">Session in progress</h2>
                   <p className="text-sm text-muted">
                     A round is in progress – you will join the next one.
+                  </p>
+                </div>
+                {isHost && (
+                  <Link
+                    to={`/room/${roomCode}/status?view=true`}
+                    data-testid="view-group-status-button"
+                    className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-brand-500 px-4 py-3 font-semibold text-on-brand hover:bg-brand-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
+                  >
+                    View Group Status
+                  </Link>
+                )}
+              </div>
+            ) : isRoundCompleted ? (
+              <div
+                data-testid="round-completed"
+                className="space-y-3 rounded-2xl border border-line bg-brand-50 p-4"
+              >
+                <div>
+                  <h2 className="text-lg font-bold">Round completed</h2>
+                  <p className="text-sm text-muted">
+                    Round completed – you will join the next one.
                   </p>
                 </div>
                 {isHost && (
