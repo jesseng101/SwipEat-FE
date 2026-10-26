@@ -12,6 +12,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}', 'e2e/**/*.test.{ts,tsx}'],
+    // Keep UI timers responsive when the real FE/BE/browser stack runs alongside tests.
+    maxWorkers: 2,
     // Deterministic env for tests; no .env file needed in CI.
     env: {
       VITE_API_URL: 'http://localhost:4000',

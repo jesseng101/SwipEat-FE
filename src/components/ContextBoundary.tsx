@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { contextRoute } from '../lib/context-routing';
@@ -24,6 +24,11 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
   const location = useLocation();
   const state = useContextStore((s) => s.state);
   const scope = useContextStore((s) => s.scope);
+  // A Lobby snapshot can still describe a Guest immediately after Host transfer.
+  // watchContext creates a new scope on activation; wait for this boundary's
+  // recovery before making a route decision from an inherited snapshot.
+  const [inheritedScope] = useState(scope);
+  const ownsScope = scope?.roomCode === roomCode && scope !== inheritedScope;
   const error = useContextStore((s) => s.error);
   const reconnecting = useContextStore((s) => s.reconnecting);
   const recovering = useContextStore((s) => s.recovering);
@@ -57,10 +62,10 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
     };
   }, [roomCode, navigate, transport]);
 
-  const scopedError = scope?.roomCode === roomCode ? error : null;
+  const scopedError = ownsScope ? error : null;
   if (scopedError && ['ROOM_CLOSED', 'ROOM_EXPIRED'].includes(scopedError))
     return <RoomErrorState code={scopedError} />;
-  if (scope?.roomCode !== roomCode || !state)
+  if (!ownsScope || !state)
     return scopedError ? (
       <RoomErrorState
         code={scopedError}
