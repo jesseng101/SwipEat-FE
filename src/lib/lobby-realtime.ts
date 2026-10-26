@@ -6,7 +6,7 @@ import { lobbyStateDtoSchema } from '../api/schemas';
 import type { ContextStatusDto, LobbyStateDto } from '../api/types';
 import { getSession } from './session';
 import type { StoredSession } from './session';
-import { connectLobby } from './socket';
+import { connectLobby, type LobbySocket } from './socket';
 
 const errorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 const roomEventSchema = z.object({ roomCode: z.string() });

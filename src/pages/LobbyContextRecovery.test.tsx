@@ -90,6 +90,35 @@ async function submitAll() {
 }
 
 describe('T15 integrated Lobby and round recovery on PR21/PR22', () => {
+  it('has one context-event owner and does not recover the round for ordinary Lobby presence', async () => {
+    await saveMember();
+    renderLobby();
+    await connect();
+    expect(socket.listeners.get('context:started')?.size).toBe(1);
+    expect(socket.listeners.get('context:cancelled')?.size).toBe(1);
+    expect(socket.listeners.get('lobby:state')?.size).toBe(1);
+    const reads = vi.fn();
+    server.use(
+      http.get(stateUrl, () => {
+        reads();
+        return undefined;
+      }),
+    );
+    const lobby = await getLobby(code, token());
+    lobby.participants[1]!.connectionStatus = 'GRACE_PERIOD';
+    act(() => socket.server('lobby:state', lobby));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(reads).not.toHaveBeenCalled();
+    expect(useContextStore.getState().recovering).toBe(false);
+    expect(screen.getByTestId('start-context-button')).toBeEnabled();
+    act(() => socket.server('context:started', { status: 'invalid' }));
+    await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(reads).not.toHaveBeenCalled();
+  });
+
   it('keeps the newer socket Lobby snapshot when context recovery returns an older one', async () => {
     await saveMember();
     const oldLobby = await getLobby(code, token());
@@ -111,7 +140,7 @@ describe('T15 integrated Lobby and round recovery on PR21/PR22', () => {
     renderLobby();
     try {
       await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
-      await waitFor(() => expect(socket.listeners.get('lobby:state')?.size).toBe(2));
+      await waitFor(() => expect(socket.listeners.get('lobby:state')?.size).toBe(1));
       act(() => socket.server('lobby:state', freshLobby));
       await screen.findByText('Fresh Guest');
     } finally {

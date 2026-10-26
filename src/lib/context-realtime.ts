@@ -31,6 +31,8 @@ interface Options {
   socket?: LobbySocket;
   socketFactory?: (token: string) => LobbySocket;
   isReconnecting?: () => boolean;
+  /** Lobby already has a membership observer; its round events recover context separately. */
+  observeLobby?: boolean;
   onLobbyState?: (state: LobbyStateDto) => void;
   onTerminal: (code: string) => void;
   onSessionEnded: () => void;
@@ -449,13 +451,13 @@ export function watchContext(options: Options) {
     socket.on('session:ended', sessionEnded);
     socket.on('room:closed', roomClosed);
     socket.on('room:expired', roomExpired);
-    socket.on('lobby:state', lobbyChanged);
+    if (options.observeLobby !== false) socket.on('lobby:state', lobbyChanged);
     if (!options.socket) socket.connect();
   }
   if (useMock) mockFeedback();
   void refresh();
   return {
-    refresh,
+    refresh: () => refresh(),
     reportError: report,
     stop: () => {
       stop();

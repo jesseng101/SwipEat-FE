@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { startContext } from '../api/context';
@@ -22,13 +22,14 @@ const endedRooms = ['ROOM_CLOSED', 'ROOM_EXPIRED'];
 const secondary =
   'min-h-12 rounded-xl border border-line px-4 py-3 font-semibold hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:opacity-60';
 type View = { phase: 'loading' } | { phase: 'ready' } | { phase: 'error'; code: string };
-type EntryState = 'available' | 'in progress' | 'completed' | 'unavailable';
+type EntryState = 'available' | 'in-progress' | 'completed' | 'unavailable' | 'syncing';
 
 function entryBadgeStyle(state: EntryState): string {
   switch (state) {
     case 'available':
       return 'bg-accent-50 text-accent-700 border border-accent-200';
-    case 'in progress':
+    case 'in-progress':
+    case 'syncing':
       return 'bg-brand-100 text-brand-800 border border-brand-200';
     case 'completed':
       return 'bg-emerald-100 text-emerald-800 border border-emerald-200';
@@ -41,8 +42,10 @@ function entryBadgeLabel(state: EntryState): string {
   switch (state) {
     case 'available':
       return 'Available';
-    case 'in progress':
+    case 'in-progress':
       return 'In Progress';
+    case 'syncing':
+      return 'Syncing';
     case 'completed':
       return 'Completed';
     case 'unavailable':
@@ -54,7 +57,7 @@ function getEntryState(participantCount: number, context: ContextStateDto | null
   if (context?.round) {
     if (context.round.phase === 'DECK_READY') return 'completed';
     if (['COLLECTING', 'GENERATING', 'NO_MATCH'].includes(context.round.phase)) {
-      return 'in progress';
+      return 'in-progress';
     }
   }
   if (participantCount >= 3) return 'available';
@@ -91,7 +94,19 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const navigate = useNavigate();
   const transport = useRoomTransport();
   const state = useLobbyStore((store) => store.state);
-  const ctx = useContextStore();
+  // Lobby only needs recovery metadata, not every local criteria edit in the store.
+  const contextScope = useContextStore((store) => store.scope);
+  const contextSnapshot = useContextStore((store) => store.state);
+  const contextError = useContextStore((store) => store.error);
+  const contextRecovering = useContextStore((store) => store.recovering);
+  const contextReconnecting = useContextStore((store) => store.reconnecting);
+  const ctx = {
+    scope: contextScope,
+    state: contextSnapshot,
+    error: contextError,
+    recovering: contextRecovering,
+    reconnecting: contextReconnecting,
+  };
   const [session, setSession] = useState<StoredSession | null>(null);
   const contextState =
     ctx.scope?.roomCode === roomCode && ctx.scope.participantId === session?.participantId
@@ -121,6 +136,15 @@ function Lobby({ roomCode }: { roomCode: string }) {
     dialog && !busy && session && state?.room.roomCode === roomCode
       ? modeFor(state, session.participantId)
       : dialog;
+
+  // Preserve T11's single recovered route decision and REPLACE history behavior.
+  const applyContextNavigation = useCallback(
+    (recovered: ContextStateDto) => {
+      const target = contextRoute(roomCode, recovered);
+      if (target !== `/room/${encodeURIComponent(roomCode)}`) navigate(target, { replace: true });
+    },
+    [roomCode, navigate],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -203,6 +227,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
       session: credential,
       socketFactory: transport?.socketFor,
       isReconnecting: transport?.isReconnecting,
+      observeLobby: false,
       onTerminal: end,
       onSessionEnded: () => end(),
       // In real mode watchLobby alone owns membership and its revision guards.
@@ -250,9 +275,15 @@ function Lobby({ roomCode }: { roomCode: string }) {
       finished.current
     )
       return;
-    const target = contextRoute(roomCode, contextState);
-    if (target !== `/room/${roomCode}`) navigate(target, { replace: true });
-  }, [contextState, ctx.recovering, ctx.reconnecting, ctx.error, view.phase, roomCode, navigate]);
+    applyContextNavigation(contextState);
+  }, [
+    contextState,
+    ctx.recovering,
+    ctx.reconnecting,
+    ctx.error,
+    view.phase,
+    applyContextNavigation,
+  ]);
 
   const expiresAt = state?.room.roomCode === roomCode ? state.room.expiresAt : undefined;
   useEffect(() => {
@@ -439,28 +470,28 @@ function Lobby({ roomCode }: { roomCode: string }) {
   }
 
   async function handleStartContext() {
+    if (!session || startRequest.current || isStartDisabled || finished.current) return;
     const live = useContextStore.getState();
     const lobby = useLobbyStore.getState().state;
     if (
-      !session ||
-      startRequest.current ||
-      isStartDisabled ||
-      finished.current ||
       live.scope?.roomCode !== roomCode ||
       live.scope.participantId !== session.participantId ||
       !live.state ||
       live.state.round ||
       live.recovering ||
       live.reconnecting ||
-      live.error ||
+      isBlockingContextError(live.error) ||
       lobby?.room.roomCode !== roomCode ||
       lobby.participants.length < 3 ||
       !lobby.participants.some(
         (person) => person.participantId === session.participantId && person.role === 'HOST',
       ) ||
       getSession(roomCode)?.participantToken !== session.participantToken
-    )
+    ) {
+      setStartError('The room changed. Please review the latest round status and try again.');
+      await contextController.current?.refresh();
       return;
+    }
     const controller = new AbortController();
     startRequest.current = controller;
     let timedOut = false;
@@ -539,15 +570,18 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const recoveryFailed = isBlockingContextError(ctx.error);
   const contextUnavailable =
     !contextState || ctx.recovering || ctx.reconnecting || reconnecting || recoveryFailed;
-  const entryState = contextUnavailable
-    ? 'unavailable'
-    : getEntryState(participantCount, contextState);
+  const entryState =
+    ctx.recovering || ctx.reconnecting || reconnecting
+      ? 'syncing'
+      : contextUnavailable
+        ? 'unavailable'
+        : getEntryState(participantCount, contextState);
   const isHost = me?.role === 'HOST';
   const isStartDisabled =
     contextUnavailable ||
     busy ||
     participantCount < 3 ||
-    entryState === 'in progress' ||
+    entryState === 'in-progress' ||
     entryState === 'completed';
   const startReason =
     participantCount < 3
@@ -568,7 +602,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
         </p>
       ) : (
         <>
-          {reconnecting && (
+          {reconnecting && !ctx.reconnecting && (
             <p role="status" className="rounded-xl border border-line bg-brand-50 p-3 text-sm">
               Reconnecting… Your room membership is kept briefly while we reconnect.
             </p>
@@ -585,13 +619,16 @@ function Lobby({ roomCode }: { roomCode: string }) {
               data-testid="lobby-context-recovery"
             >
               {ctx.reconnecting
-                ? 'Reconnecting… Your room is kept while we reconnect.'
+                ? 'Reconnecting… Your room membership is kept briefly while we reconnect.'
                 : 'Syncing your round… Please wait before starting.'}
             </p>
           )}
           {recoveryFailed && (
-            <div className="space-y-3 rounded-xl border border-line bg-brand-50 p-3 text-sm">
-              <p role="alert">{getErrorMessage(ctx.error!)}</p>
+            <div
+              data-testid="context-load-error"
+              className="space-y-3 rounded-xl border border-line bg-brand-50 p-3 text-sm"
+            >
+              <p role="alert">We couldn’t load the round status. {getErrorMessage(ctx.error!)}</p>
               <button
                 type="button"
                 className={secondary}
@@ -690,7 +727,11 @@ function Lobby({ roomCode }: { roomCode: string }) {
           <div className="space-y-3 mt-auto">
             {isSessionInProgress ? (
               <div
-                data-testid="session-in-progress"
+                data-testid={
+                  contextState?.round?.phase === 'DECK_READY'
+                    ? 'round-completed'
+                    : 'session-in-progress'
+                }
                 className="rounded-2xl border border-line bg-brand-50 p-4 space-y-2"
               >
                 <h2 className="text-lg font-bold">
@@ -700,12 +741,13 @@ function Lobby({ roomCode }: { roomCode: string }) {
                 </h2>
                 <p className="text-sm text-muted">
                   {contextState?.round?.phase === 'DECK_READY'
-                    ? 'The current round’s places are ready. You are waiting for the next round.'
+                    ? 'Round completed – you will join the next one.'
                     : 'A round is in progress – you will join the next one.'}
                 </p>
                 {isHost && (
                   <Link
                     to={`/room/${roomCode}/status?view=true`}
+                    data-testid="view-group-status-button"
                     className={`${secondary} inline-flex`}
                   >
                     View Group Status
