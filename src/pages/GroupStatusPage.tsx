@@ -231,6 +231,20 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
       </header>
       {phase === 'NO_MATCH' && <GenerationFeedback kind="no-match" />}
       {generationFailed && <GenerationFeedback kind="failed" />}
+      {editable && status.blockingReason === 'TOO_FEW_PARTICIPANTS' && (
+        <div
+          role="alert"
+          className="space-y-1 rounded-xl border border-danger-600 bg-danger-50 p-4 text-sm"
+        >
+          <h2 className="font-bold">Group too small</h2>
+          <p>
+            {status.totalCount}{' '}
+            {status.totalCount === 1 ? 'participant remains' : 'participants remain'}. At least 3
+            are required to generate a Master Deck.
+          </p>
+          <p>The host can cancel this round to return everyone to the Lobby.</p>
+        </div>
+      )}
       {!state.me.inRound && (
         <p className="rounded-xl border border-line bg-field p-4 text-sm">
           You are waiting for the next round. Only public group status is shown here.

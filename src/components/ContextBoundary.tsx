@@ -4,6 +4,7 @@ import { Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-rou
 import { contextRoute } from '../lib/context-routing';
 import { getErrorMessage } from '../lib/errors';
 import { watchContext } from '../lib/context-realtime';
+import { useRoomTransport } from '../lib/room-transport';
 import { getSession } from '../lib/session';
 import { roomCodeSchema } from '../lib/validation';
 import { useContextStore } from '../stores/context';
@@ -25,7 +26,9 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
   const scope = useContextStore((s) => s.scope);
   const error = useContextStore((s) => s.error);
   const reconnecting = useContextStore((s) => s.reconnecting);
+  const recovering = useContextStore((s) => s.recovering);
   const controller = useRef<ReturnType<typeof watchContext> | null>(null);
+  const transport = useRoomTransport();
   useEffect(() => {
     const session = getSession(roomCode);
     if (!session) {
@@ -35,18 +38,24 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
     const connection = watchContext({
       roomCode,
       session,
+      socketFactory: transport?.socketFor,
+      isReconnecting: transport?.isReconnecting,
       onTerminal: (code) => {
+        transport?.disconnect();
         if (['INVALID_SESSION', 'NOT_A_PARTICIPANT'].includes(code))
           navigate(`/join/${roomCode}`, { replace: true });
       },
-      onSessionEnded: () => navigate('/', { replace: true }),
+      onSessionEnded: () => {
+        transport?.disconnect();
+        navigate('/', { replace: true });
+      },
     });
     controller.current = connection;
     return () => {
       connection.stop();
       controller.current = null;
     };
-  }, [roomCode, navigate]);
+  }, [roomCode, navigate, transport]);
 
   const scopedError = scope?.roomCode === roomCode ? error : null;
   if (scopedError && ['ROOM_CLOSED', 'ROOM_EXPIRED'].includes(scopedError))
@@ -56,6 +65,7 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
       <RoomErrorState
         code={scopedError}
         fallbackTitle="Unable to load this round"
+        retrying={recovering || reconnecting}
         onRetry={() => void controller.current?.refresh()}
       />
     ) : (
@@ -83,13 +93,25 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
     );
   return (
     <>
-      {reconnecting && <p role="status">Reconnecting…</p>}
+      {(reconnecting || recovering) && (
+        <p
+          role="status"
+          className="mb-4 rounded-xl border border-line bg-brand-50 p-4 text-sm"
+          data-testid="context-recovery-notice"
+        >
+          {reconnecting
+            ? 'Reconnecting… Your saved criteria are kept while we reconnect.'
+            : 'Syncing your round… Actions will be available after recovery.'}
+        </p>
+      )}
       {error && !(error === 'GENERATION_FAILED' && target.endsWith('/status')) && (
-        <div className="space-y-2">
+        <div className="mb-4 space-y-3 rounded-xl border border-line bg-brand-50 p-4">
           <p role="alert">{getErrorMessage(error)}</p>
+          <p className="text-sm text-muted">Recover the latest round state before continuing.</p>
           <button
             type="button"
-            className="min-h-12 rounded-xl border border-line px-4"
+            className="min-h-12 rounded-xl border border-line px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={recovering || reconnecting}
             onClick={() => void controller.current?.refresh()}
           >
             Try again

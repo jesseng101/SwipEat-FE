@@ -147,8 +147,10 @@ describe('Lobby realtime UI (F7)', () => {
     setup();
     await ready();
     event('connect');
+    const readsBeforeFallback = vi.mocked(rooms.getLobby).mock.calls.length;
     act(() => socket.ack({ error: { code: 'INTERNAL_ERROR', message: 'SELECT private token' } }));
-    await waitFor(() => expect(rooms.getLobby).toHaveBeenCalledTimes(2));
+    // Context recovery also reads Lobby now; this failed sync must add one REST fallback.
+    await waitFor(() => expect(rooms.getLobby).toHaveBeenCalledTimes(readsBeforeFallback + 1));
     expect(screen.getByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
     // REST recovered, so the failed sync shows no notice.
     expect(screen.queryByText(getErrorMessage('INTERNAL_ERROR'))).not.toBeInTheDocument();

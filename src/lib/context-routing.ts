@@ -1,4 +1,26 @@
 import type { ContextStateDto } from '../api/types';
+import type { ContextScope, ContextStore } from '../stores/context';
+
+export function isBlockingContextError(code: string | null): boolean {
+  return code !== null && !['GENERATION_FAILED', 'NO_MATCHING_PLACES'].includes(code);
+}
+
+/** Recheck live recovery/ownership before accepting local edits or sending a write. */
+export function canEditCriteria(
+  current: ReturnType<ContextStore['getState']>,
+  scope: ContextScope,
+  roundNo: number,
+): boolean {
+  return (
+    current.scope === scope &&
+    current.state?.round?.roundNo === roundNo &&
+    current.state.me.inRound &&
+    ['COLLECTING', 'NO_MATCH'].includes(current.state.round.phase) &&
+    !current.recovering &&
+    !current.reconnecting &&
+    !isBlockingContextError(current.error)
+  );
+}
 
 /** Explicit Edit/Review is the exception to the default submitted → status recovery route. */
 export function contextRoute(

@@ -6,7 +6,7 @@ import { lobbyStateDtoSchema } from '../api/schemas';
 import type { ContextStatusDto, LobbyStateDto } from '../api/types';
 import { getSession } from './session';
 import type { StoredSession } from './session';
-import { connectLobby } from './socket';
+import { connectLobby, type LobbySocket } from './socket';
 
 const errorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 const roomEventSchema = z.object({ roomCode: z.string() });
@@ -14,6 +14,8 @@ const endedSchema = z.object({ reason: z.literal('LEFT') });
 const terminalCodes = ['INVALID_SESSION', 'NOT_A_PARTICIPANT', 'ROOM_CLOSED', 'ROOM_EXPIRED'];
 
 interface Options {
+  /** The room route owns this transport across Lobby/context navigation. */
+  socketFactory?: (token: string) => LobbySocket;
   roomCode: string;
   session: StoredSession;
   onState: (state: LobbyStateDto) => void;
@@ -63,7 +65,7 @@ export function watchLobby(options: Options): () => void {
     onContextCancelled,
     onSync,
   } = options;
-  const socket = connectLobby(session.participantToken);
+  const socket = (options.socketFactory ?? connectLobby)(session.participantToken);
   let stopped = false;
   let revision = 0;
   let generation = 0;
@@ -90,7 +92,7 @@ export function watchLobby(options: Options): () => void {
     socket.off('room:expired', roomExpired);
     socket.off('context:started', contextStarted);
     socket.off('context:cancelled', contextCancelled);
-    socket.disconnect();
+    if (!options.socketFactory) socket.disconnect();
   }
   function fail(code: string) {
     if (stopped) return;
@@ -294,10 +296,12 @@ export function watchLobby(options: Options): () => void {
   socket.on('session:ended', sessionEnded);
   socket.on('room:closed', roomClosed);
   socket.on('room:expired', roomExpired);
-  socket.on('context:started', contextStarted);
-  socket.on('context:cancelled', contextCancelled);
+  // A caller using watchContext must not register a second context-event owner.
+  if (onContextStarted) socket.on('context:started', contextStarted);
+  if (onContextCancelled) socket.on('context:cancelled', contextCancelled);
   document.addEventListener('visibilitychange', visible);
   // No banner for the first connection: nothing was lost yet. connect_error still shows it.
-  socket.connect();
+  if (socket.connected) connected();
+  else socket.connect();
   return stop;
 }

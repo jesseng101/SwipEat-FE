@@ -108,8 +108,8 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
 
     const badge = screen.getByTestId('context-entry-badge');
-    expect(badge).toHaveTextContent(/available/i);
-    expect(badge).toHaveAttribute('data-state', 'available');
+    await waitFor(() => expect(badge).toHaveAttribute('data-state', 'available'));
+    expect(badge).toHaveTextContent(/^available$/i);
 
     const startButton = screen.getByTestId('start-context-button');
     expect(startButton).toBeEnabled();
@@ -120,6 +120,10 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/room/FIVE00/criteria');
     });
+    await screen.findByRole('heading', { name: 'Personal criteria' });
+    await waitFor(() => expect(useContextStore.getState().recovering).toBe(false));
+    expect(router.state.location.pathname).toBe('/room/FIVE00/criteria');
+    expect(router.state.historyAction).toBe('REPLACE');
   });
 
   it('Guest sees waiting message, Available badge, and no Start button (FR-03)', async () => {
@@ -298,6 +302,10 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/room/FIVE00/criteria');
     });
+    await screen.findByRole('heading', { name: 'Personal criteria' });
+    await waitFor(() => expect(useContextStore.getState().recovering).toBe(false));
+    expect(router.state.location.pathname).toBe('/room/FIVE00/criteria');
+    expect(router.state.historyAction).toBe('REPLACE');
   });
 
   it('Late-joining Guest sees session in progress screen and In Progress badge, and does not navigate (WF-01)', async () => {
@@ -390,7 +398,7 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     expect(badge).toHaveTextContent(/completed/i);
     expect(badge).toHaveAttribute('data-state', 'completed');
 
-    const roundCompletedNotice = screen.getByTestId('round-completed');
+    const roundCompletedNotice = await screen.findByTestId('round-completed');
     expect(roundCompletedNotice).toBeInTheDocument();
     expect(roundCompletedNotice).toHaveTextContent(/round completed/i);
     expect(roundCompletedNotice).toHaveTextContent(/round completed – you will join the next one/i);
@@ -429,7 +437,7 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     expect(await screen.findByRole('heading', { name: 'Participants (5/10)' })).toBeInTheDocument();
 
     const badge = screen.getByTestId('context-entry-badge');
-    expect(badge).toHaveTextContent(/completed/i);
+    await waitFor(() => expect(badge).toHaveAttribute('data-state', 'completed'));
     expect(badge).toHaveAttribute('data-state', 'completed');
 
     const roundCompletedNotice = screen.getByTestId('round-completed');
@@ -504,7 +512,7 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     });
 
     const badge = screen.getByTestId('context-entry-badge');
-    expect(badge).toHaveTextContent(/available/i);
+    await waitFor(() => expect(badge).toHaveAttribute('data-state', 'available'));
   });
 
   it('Host outside the round sees "View Group Status" action and can navigate to status with view=true (§3.4, §6.9, §10.2)', async () => {
@@ -604,9 +612,9 @@ describe('Lobby Context Collection Entry State (T11 / US-01 / FR-01..FR-05, VE-0
     expect(screen.getByTestId('context-entry-badge')).toHaveTextContent(/unavailable/i);
     expect(screen.getByTestId('start-context-button')).toBeDisabled();
 
-    const errorBanner = screen.getByTestId('context-load-error');
-    expect(errorBanner).toHaveTextContent(/could not load context state/i);
-    const retryBtn = screen.getByRole('button', { name: 'Retry' });
+    const errorBanner = await screen.findByTestId('context-load-error');
+    expect(errorBanner).toHaveTextContent(/load the round status/i);
+    const retryBtn = screen.getByRole('button', { name: 'Retry round recovery' });
     expect(retryBtn).toBeInTheDocument();
 
     getContextStateSpy.mockResolvedValueOnce({

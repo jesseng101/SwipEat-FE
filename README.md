@@ -678,11 +678,18 @@ Lobby (`/room/:roomCode`) extends the EPIC 1 Lobby with the context-collection e
 - **Guest waiting message**: Non-host participants see "Waiting for the host to start context collection…".
 - **Entry state badge**: Displays alongside the room code with states:
   - `Available` (`available`): when room has $\ge 3$ participants and no round in progress.
-  - `In Progress` (`in progress`): when context collection, generation, or no-match is ongoing.
+  - `In Progress` (`in-progress`): when context collection, generation, or no-match is ongoing.
   - `Completed` (`completed`): when the deck is ready (`DECK_READY`).
   - `Unavailable` (`unavailable`): when $< 3$ participants are present.
-- **Auto-navigation on `context:started`**: Realtime socket event automatically routes round
-  participants to `/room/:roomCode/criteria`.
+  - `Syncing` (`syncing`): while round recovery or reconnect is pending; Start remains disabled.
+- **One context-event owner**: `watchContext` validates `context:started` / `context:cancelled`
+  and performs ordered, cancellable recovery. The Lobby's `applyContextNavigation` makes one
+  `contextRoute` decision using the recovered state, with `replace: true`. `watchLobby` owns
+  membership/presence only and has no context callbacks registered on this page.
+- **Recovery and errors**: reconnect/visibility recover the latest round; a failed context
+  read keeps the Lobby visible with safe inline feedback and **Retry round recovery**.
+  Start has an abort/unmount guard and a 10 s timeout; it leaves the Starting state after
+  timeout and only re-enables after authoritative round recovery permits a new Start.
 - **Late-joining Guest**: A guest joining an active round is excluded from the current round and
   sees the dedicated "Session in progress" notice ("A round is in progress – you will join the next one")
   and the "In Progress" badge, remaining in the lobby until the next round.
@@ -800,8 +807,9 @@ Use `VITE_USE_MOCK=true` and the T10 console fixture setup. Navigate from the Cr
    and returns to its trigger on dismissal; Escape is blocked during a pending request.
 
 Use localhost/HTTPS for cross-tab mock locking. The mock catalog and presence fixtures do not
-replace real Socket.IO/grace-period verification (T17). T11 still owns the shared Lobby socket
-and waiting/Start entry; T15 completes broader recovery flows.
+replace real Socket.IO/grace-period verification (T17). The room route owns the shared
+transport; T11's Start/waiting behavior and T15's recovery use the single context-event
+owner described above. T14 and T15 verification are documented in separate sections below.
 
 ## Generation, Deck Ready and No Match (T14)
 
@@ -914,6 +922,138 @@ Automated coverage includes AC-05.5 and AC-06.1–06.3, actual deck sizes, Host/
 immediate socket locking, failure recovery, duplicate retry clicks, ordered shared decks,
 late/excluded membership and terminal screens. T17 still verifies real BE/socket behavior;
 physical-device QA and the future Epic 3 evaluation module are not completed by mock checks.
+
+## Validation, terminal states and recovery (T15)
+
+T15 integrates the earlier recovery guards with T11's Lobby entry and contract v0.4.2.
+This branch is rebased onto **PR #22's reviewed T11 (`e1ad3ce` on `dev`)**, after
+PR #21 (`0c64cbc`). It preserves the reviewed timeout, single REPLACE navigation,
+cancellable ordered recovery, inline errors and completed/waiting entry behavior.
+Real BE/physical-device integration remains T17/QA.
+
+### Implemented and verified
+
+- A room-level transport owner keeps the same Socket.IO connection while Lobby, Criteria,
+  Status and Deck exchange observers. Route changes remove observer listeners, not the
+  shared connection. Leaving the room route, changing credentials or a terminal/session-ended
+  event closes it. A disconnected connection stays marked reconnecting across route changes.
+- Lobby uses authoritative context/state recovery on entry, reconnect, visibility and
+  context events, including cross-tab mock changes. Ordinary `lobby:state` updates only
+  update the membership observer; they do not launch another pair of recovery requests.
+  Start is blocked during pending/failed
+  recovery or reconnect; repeated Start clicks share one request and late responses cannot
+  redirect a departed/replaced session. Retry uses safe messages.
+- On context screens, Lobby/presence updates and other participants' criteria Save/Submit events are
+  coalesced into a background recovery read (250 ms) when the round, phase and the caller's
+  membership/role are unchanged. The caller's own criteria updates still recover privately.
+  They do not show the blocking recovery banner or disable an editable criteria form. Events
+  during a pending read queue one follow-up instead of repeatedly aborting the request.
+  Initial load, reconnect and round/permission transitions still use blocking recovery;
+  generation locks criteria immediately and supersedes any older background result.
+- A transient network/server failure during a background read retries silently after 1 s,
+  then 2 s, preserving local choices. A third failure exposes the normal safe Retry message.
+  Foreground recovery errors and terminal/session errors remain visible immediately.
+- In real mode, only the Lobby observer writes membership snapshots to the Lobby store,
+  preserving its revision guards. Context recovery reads its own room snapshot for session/
+  expiry validation. Mock mode uses the recovery snapshot because it has no Lobby socket.
+- Included participants recover to Criteria, Status, Generating/No Match or the saved Deck.
+  Late/excluded participants stay in Lobby; a waiting Host can explicitly **View Group Status**
+  to use authorized Proceed/Cancel without gaining criteria/deck access. Cancel clears stale
+  waiting flags and permits membership in the next round. Incoming events trigger recovery
+  rather than assigning a guessed role/membership from a room-wide payload.
+- Criteria editing, Save Draft and Submit remain blocked during disconnection, pending recovery
+  and failed/untrusted recovery. The handlers re-check the live owner, round, membership, phase
+  and recovery state before changing/sending values, rather than relying only on disabled buttons.
+  Local edits are kept; a successful recovery unlocks valid collection again.
+- The boundary distinguishes **Reconnecting…** from **Syncing your round…**, with accessible
+  feedback shared by the Criteria, Status and Deck routes. Retry buttons are disabled while
+  recovery is pending. A confirmed submit is not followed by navigation based on stale state
+  when its recovery failed; it stays blocked until the latest state is recovered.
+- Room Closed / Room Expired from REST or matching socket events replace every Epic 2 screen
+  (Criteria, Status, Generating and Deck). Private state is cleared, later responses cannot
+  restore it, and Back to Home requires a user click. Local expiry also covers collection,
+  generation, No Match and finalized decks without waiting for the server's minute job.
+- Criteria Locked keeps a read-only form and a visible warning; unsupported selections produce
+  safe field errors without discarding entered choices. A later authoritative COLLECTING state
+  can unlock the form after failed generation; a failed recovery cannot unlock it.
+- Group Too Small has a distinct banner. Generation stays blocked and the current Host retains
+  the existing Cancel action; removed participants and their criteria are excluded. The new
+  banner does not add a Return to Lobby action that bypasses Cancel or round membership.
+- Saved versions recover after refresh/reconnect. Newer same-session tab updates preserve local
+  edits and offer Use Saved Version. Leave/session-ended cleanup works from every Epic 2 screen.
+  No create/join/save/submit is performed merely to recover a page.
+
+Prototype references: E2-11 Criteria locked, E2-13 Group too small, E1-10 Room expired,
+E1-12 Reconnecting and E1-15 Room closed. Current BA/contract rules take precedence over old
+prototype behavior, including late guests joining the room and waiting outside the round.
+
+### Check the integrated T15 behavior
+
+Use `VITE_USE_MOCK=true` and the T10 fixture setup. With a saved fixture session, open Lobby
+and click **Start Context Collection** as Host. Guests wait for Start and included members
+automatically enter Criteria. Fewer than three people disables Start with its reason.
+
+1. Save a partial draft and reload `/room/FIVE00/criteria`: saved choices return. Submit and
+   reload: recover to Status; an explicit `/criteria?edit=true` restores the edit view. Generate
+   and reload: recover to the same ordered deck. Recovery does not create another participant.
+2. Open the same draft session in two tabs. Make unsaved choices in tab A, save a different
+   draft in tab B, and verify A keeps its changes with an update/conflict message. Use Saved
+   Version in A: the saved values are loaded without silently overwriting B.
+3. For a UI-only reconnect simulation in the development console:
+
+   ```js
+   const { useContextStore } = await import('/src/stores/context.ts');
+   useContextStore.getState().setReconnecting(true);
+   // Verify the banner and disabled form/actions; then recover through mock REST:
+   useContextStore.getState().setReconnecting(false);
+   window.dispatchEvent(new Event('swipeat:mock:context-changed'));
+   ```
+
+   This simulates FE connection state, not real Wi-Fi loss or Socket.IO reconnection. The browser
+   verification also delayed/failed recovery requests to check that writes remain blocked and
+   unsaved values survive Retry. Actual network/grace-period behavior remains T17/QA.
+
+4. Use T14's paused-generation console fixture while viewing `/criteria?edit=true`: choices
+   remain visible but read-only. Check the warning and Back to Group Status at 375 px.
+5. Remove fixture guests from another browser tab until two remain. Public Status updates to
+   Group Too Small; Generate is disabled and the Host can use the existing confirmed Cancel.
+6. Run `npm test` for REST/socket terminal cases on every screen, local expiry, stale responses,
+   unsupported selections, reconnect recovery, same-session Leave and initial-load Retry guards.
+
+7. Open the same Host session in two tabs on Lobby; Start in one and check both enter Criteria.
+   Open Group Status and Cancel; both recover to Lobby, keep their sessions and can Start a
+   new round. A late participant remains waiting until Cancel/new Start. The waiting message
+   must not be kept merely because old navigation state contains a waiting reason.
+8. Transfer Host to a late participant using the existing Leave flow. The new Host gets
+   **View Group Status**, can Proceed/Cancel and still cannot retrieve the current round deck.
+9. `LobbyContextRecovery.test.tsx` exercises the real route hierarchy and both observers with
+   a controlled socket: exactly one factory call, no disconnect during Lobby/round transitions,
+   reconnect guards, new-round membership, late Start responses, safe Retry and terminal cleanup.
+   This verifies FE lifecycle behavior, not server grace timers or real Wi-Fi loss.
+10. While editing criteria, send repeated `lobby:state` / context presence events, or have
+    another participant save/submit criteria, and delay
+    the background state read. Choices must remain enabled and preserve every selection.
+    Reconnect must still block edits until recovery finishes, and generation must lock them
+    immediately. A stale context-recovery Lobby response must not replace a newer broadcast.
+    A brief failed background read must keep choices enabled and retry; repeated failures
+    must surface safe feedback. Closed/expired rooms must terminate immediately.
+
+T15 review follow-up preserves the merged T11 behavior while giving `watchContext` sole
+ownership of Lobby context events. `watchLobby` only attaches its optional legacy context
+listeners when callbacks are supplied; the Lobby supplies none, so a malformed context
+event reports once. Membership stays owned by `watchLobby`; private criteria and round
+recovery stay owned by `watchContext`.
+
+### Dependency and release verification
+
+- [x] Integrate merged PR21/PR22 behavior and room-level socket ownership.
+- [x] Add integrated recovery/permission/route/socket regression coverage.
+- [ ] Verify the combined T11/T15 CI and merged dev build after review.
+- [ ] Run physical-device, real-network/grace-period and real-BE checks in T17/QA.
+
+The FE follows contract v0.4.2, including `{ deck: null }` for Generate by a Host outside the
+round. Socket shapes are unchanged. Do not mark the task/release Done solely from mock tests:
+review, merged dependency verification and the agreed QA checks still apply.
 
 ## Troubleshooting
 
