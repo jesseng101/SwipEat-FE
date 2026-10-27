@@ -1059,9 +1059,11 @@ review, merged dependency verification and the agreed QA checks still apply.
 
 Run with `VITE_USE_MOCK=false` against the migrated, seeded BE and an exactly matching
 `FRONTEND_URL`. The [T17 integration guide](docs/epic2-integration.md) includes PowerShell
-setup with a separate local database, a repeatable `npm run test:integration:real` browser
-smoke check, verified scenarios and remaining staging/device/QA checks. This integration
-baseline follows BE contract v0.4.3, whose payloads are unchanged from v0.4.2.
+setup using the BE repository defaults, optional local ports/database settings, an opt-in
+`VITEST_MAX_WORKERS` limit, and a repeatable `npm run test:integration:real` browser smoke
+check. The current contract reference is BE v0.5.0 (Spec v1.1); the recorded runtime checks
+cover implemented v0.4.3 behaviour. The guide identifies the remaining v0.5.0 work and
+records the five manual lifecycle checks separately from the automated smoke runner.
 
 Use the [Epic 2 demo script](docs/epic2-demo.md) for the Sprint review. Local smoke checks
 are separate from Vy's T20 Playwright suite and the final QA/release Definition of Done.
