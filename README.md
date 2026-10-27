@@ -1065,7 +1065,8 @@ baseline follows BE contract v0.4.3, whose payloads are unchanged from v0.4.2.
 
 Use the [Epic 2 demo script](docs/epic2-demo.md) for the Sprint review. Local smoke checks
 are separate from Vy's T20 Playwright suite and the final QA/release Definition of Done.
-T17 currently builds on T15 PR #18; recheck the merged baseline after review.
+T15 PR #18 is merged into `dev` as `13e0b6f`. T17 includes that merged baseline;
+the integration guide records the remaining QA and release checks.
 
 ## Troubleshooting
 

@@ -3,7 +3,9 @@
 The local integration baseline is FE T15 `930f7ca` plus the T17 recovery fix/tooling, and BE
 `dev` at `0d03ef2`. The source of truth is BE `docs/api-contract-epic2.md` v0.4.3
 (v0.4.3 adds implementation notes without changing the v0.4.2 payloads).
-T17 is stacked on T15 PR #18. Recheck the merged baseline after its review/merge.
+T15 PR #18 was merged into `dev` as `13e0b6f` on 28 October 2026 (Vietnam time).
+T17 now incorporates that merged baseline. The squash merge preserves the same T15
+source tree; the T17 recovery fix and regression tests are retained.
 
 ## Run the real stack in PowerShell
 
@@ -167,7 +169,8 @@ removed constraints automatically. See BE `docs/place-seed-scenarios.md` for exa
 
 ## Remaining release/QA checks
 
-- [ ] Thy reviews/merges T15 and T17; verify the combined `dev` baseline and green CI.
+- [x] Incorporate the approved T15 PR #18 baseline merged into `dev` (`13e0b6f`).
+- [ ] Thy reviews/merges T17; verify the combined `dev` baseline and green CI.
 - [ ] Vy supplies the current Epic 2 test results/bug list; reproduce and close FE Critical/High defects.
 - [ ] Thy supplies staging FE/BE URLs and deployed revisions/seed confirmation; repeat the full flow there.
 - [ ] Run with 3–4 real browsers/devices, including a phone and physical network loss/recovery.
