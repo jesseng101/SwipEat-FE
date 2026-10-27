@@ -1,0 +1,109 @@
+name: Deploy staging
+
+# Builds `dev` and deploys it to the Vercel staging project with the repository owner's token.
+# Vercel Hobby blocks Git-triggered builds of commits by people outside the Vercel team, so the
+# staging project is deployed from CI instead (setup: README "Staging deploy").
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+# One deploy at a time; a newer push waits instead of cancelling a deploy half-way.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_STAGING_PROJECT_ID }}
+  # Baked into the bundle by Vite at build time; public URLs, not secrets.
+  VITE_API_URL: ${{ vars.STAGING_API_URL || 'https://swipeat-be-staging.onrender.com' }}
+  VITE_USE_MOCK: 'false'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_FE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Check secrets
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          missing=""
+          [ -n "$VERCEL_TOKEN" ] || missing="$missing VERCEL_TOKEN"
+          [ -n "$VERCEL_ORG_ID" ] || missing="$missing VERCEL_ORG_ID"
+          [ -n "$VERCEL_PROJECT_ID" ] || missing="$missing VERCEL_STAGING_PROJECT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (see README \"Staging deploy\")"
+            exit 1
+          fi
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel project settings
+        run: vercel pull --yes --environment=production --token="${{ secrets.VERCEL_TOKEN }}"
+
+      - name: Build
+        run: vercel build --prod --token="${{ secrets.VERCEL_TOKEN }}"
+
+      - name: Check the bundle targets the staging API
+        run: |
+          if ! grep -rqF "$VITE_API_URL" .vercel/output/static/assets; then
+            echo "::error::$VITE_API_URL not found in the built JavaScript"
+            exit 1
+          fi
+
+      # Deploy from a copy without .git, so the deployment carries no commit author and is
+      # attributed to the token owner only (Hobby blocks commits by non-members).
+      - name: Deploy
+        id: deploy
+        run: |
+          out="$RUNNER_TEMP/deploy"
+          mkdir -p "$out"
+          cp -r .vercel "$out/"
+          url=$(vercel deploy --prebuilt --prod --cwd "$out" --token="${{ secrets.VERCEL_TOKEN }}")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Staging deployed"
+            echo ""
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Deployment: $url"
+            echo "- Staging: ${{ vars.STAGING_FE_URL || '(set the STAGING_FE_URL variable)' }}"
+            echo "- API: $VITE_API_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke test
+        if: vars.STAGING_FE_URL != ''
+        env:
+          STAGING_FE_URL: ${{ vars.STAGING_FE_URL }}
+        run: |
+          for path in / /join/ABC123 /room/ABC123/criteria; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 5 "$STAGING_FE_URL$path")
+            echo "$path -> $code"
+            [ "$code" = "200" ] || { echo "::error::$STAGING_FE_URL$path returned $code"; exit 1; }
+          done
+          # Wake the free Render instance so testers do not hit a cold start.
+          curl -s -o /dev/null --max-time 90 "$VITE_API_URL/api/v1/health" || true
