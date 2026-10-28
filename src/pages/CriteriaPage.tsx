@@ -77,6 +77,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
   const [options, setOptions] = useState<OptionsView>({ phase: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState<'draft' | 'submit' | 'edit' | null>(null);
+  const [submittedVersion, setSubmittedVersion] = useState<number | null>(null);
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
@@ -136,6 +137,26 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
   }, [attempt]);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
+    // A newer socket recovery can supersede the refresh awaited by write(). Keep
+    // the acknowledged submit intent until recovery settles instead of dropping it.
+    // A newer record or unsaved edit must never be navigated away from.
+    if (
+      submittedVersion !== null &&
+      !pending &&
+      ctx.scope === scope &&
+      ctx.state?.round?.roundNo === roundNo &&
+      ctx.state.me.inRound &&
+      !ctx.recovering &&
+      !ctx.reconnecting &&
+      !isBlockingContextError(ctx.error) &&
+      ctx.state.myCriteria?.status === 'SUBMITTED' &&
+      ctx.state.myCriteria.version === submittedVersion &&
+      !ctx.localDraft &&
+      !ctx.conflict
+    )
+      navigate(`/room/${scope.roomCode}/status`, { replace: true });
+  }, [ctx, navigate, pending, roundNo, scope, submittedVersion]);
+  useEffect(() => {
     if (!pending && focusServerError.current) {
       focusServerError.current = false;
       const first = fields.find((field) => serverErrors[field]);
@@ -152,6 +173,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
     const current = useContextStore.getState();
     if (!canEditCriteria(current, scope, roundNo)) return;
     const next = { ...input, [field]: value };
+    setSubmittedVersion(null);
     ctx.editDraft(next);
     setSearchParams({ edit: 'true' }, { replace: true });
     setServerErrors((previous) => {
@@ -185,6 +207,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
     const controller = new AbortController();
     request.current = controller;
     setPending(mode);
+    setSubmittedVersion(null);
     setServerErrors({});
     setError(null);
     setNotice(null);
@@ -210,19 +233,11 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
       );
       if (controller.signal.aborted || !ownsRound()) return;
       const accepted = useContextStore.getState().confirmCriteria(scope, roundNo, criteria, sent);
+      if (accepted && mode === 'submit') setSubmittedVersion(criteria.version);
       await actions.refresh();
       if (controller.signal.aborted || !ownsRound()) return;
       if (!accepted) return;
-      const latest = useContextStore.getState();
-      if (
-        mode === 'submit' &&
-        canEditCriteria(latest, scope, roundNo) &&
-        latest.state?.myCriteria?.status === 'SUBMITTED' &&
-        latest.state.myCriteria.version === criteria.version &&
-        !latest.localDraft
-      ) {
-        navigate(`/room/${scope.roomCode}/status`, { replace: true });
-      } else if (mode !== 'submit') {
+      if (mode !== 'submit') {
         setAttemptedSubmit(false);
         setNotice({
           version: criteria.version,
@@ -286,6 +301,18 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
           them will be excluded. They are never relaxed automatically.
         </p>
       </div>
+      <aside
+        aria-label="Demo data notice"
+        className="space-y-1 rounded-xl border border-line bg-brand-50 p-4 text-sm"
+        data-testid="criteria-demo-notice"
+      >
+        <h2 className="font-bold">Before you choose</h2>
+        <p>
+          Demo data: dietary and allergy information is fictional and is for development, demos and
+          testing only. It is not a guarantee of food safety. Do not use it to make real dining
+          decisions.
+        </p>
+      </aside>
       <p
         role="status"
         className={
@@ -324,6 +351,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
             disabled={Boolean(pending)}
             onClick={() => {
               ctx.acceptServerCriteria();
+              setSubmittedVersion(null);
               setServerErrors({});
               setAttemptedSubmit(false);
               setError(null);

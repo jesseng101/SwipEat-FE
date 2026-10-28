@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   generateDeck,
+  getContextState,
   getMyCriteria,
   saveCriteriaDraft,
   startContext,
@@ -20,6 +21,7 @@ import { server } from '../mocks/server';
 import { routes } from '../routes';
 import { useContextStore } from '../stores/context';
 import { criteriaInput } from '../test/context-fixtures';
+import { CriteriaPage } from './CriteriaPage';
 
 vi.mock('../lib/lobby-realtime', () => ({ watchLobby: vi.fn(() => () => {}) }));
 vi.mock('../lib/context-realtime', async (original) => {
@@ -63,6 +65,81 @@ function fillRequired() {
 }
 
 describe('T12 personal criteria form', () => {
+  it('shows the demo-data safety notice before dietary/allergy choices (QC B4 / TC_EP2_139)', async () => {
+    await open();
+    const notice = screen.getByTestId('criteria-demo-notice');
+    expect(notice).toHaveTextContent(/demo data/i);
+    expect(notice).toHaveTextContent(/not.*guarantee.*food safety/i);
+    for (const title of ['Dietary requirements', 'Allergies']) {
+      const group = screen.getByRole('group', { name: new RegExp(title) });
+      expect(notice.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it.each([
+    { participant: 1, followUp: 'none' },
+    { participant: 2, followUp: 'none' },
+    { participant: 1, followUp: 'newer draft' },
+    { participant: 1, followUp: 'local edit' },
+  ])(
+    'recovers participant $participant submit with $followUp after a superseding sync (QC B2)',
+    async ({ participant, followUp }) => {
+      const participantToken = `mock-token-${code}-${participant}`;
+      const state = await getContextState(code, participantToken);
+      saveSession(code, { participantId: state.me.participantId, participantToken });
+      const scope = { roomCode: code, participantId: state.me.participantId };
+      useContextStore.getState().activate(scope);
+      useContextStore.getState().recover(scope, state);
+      const refresh = vi.fn(async () => {
+        const store = useContextStore.getState();
+        store.setRecovering(true);
+        store.recover(scope, await getContextState(code, participantToken));
+        store.setRecovering(false);
+        // A socket event starts a newer recovery before the submit continuation runs.
+        store.setRecovering(true);
+      });
+      const router = createMemoryRouter(
+        [
+          {
+            element: <Outlet context={{ refresh, reportError: vi.fn() }} />,
+            children: [
+              { path: `/room/${code}/criteria`, element: <CriteriaPage /> },
+              { path: `/room/${code}/status`, element: <h1>Group completion</h1> },
+            ],
+          },
+        ],
+        { initialEntries: [`/room/${code}/criteria?edit=true`] },
+      );
+      render(<RouterProvider router={router} />);
+      await screen.findByRole('button', { name: 'Submit Criteria' });
+      fillRequired();
+      fireEvent.click(screen.getByRole('button', { name: 'Submit Criteria' }));
+      await waitFor(() => expect(refresh).toHaveResolved());
+      expect(useContextStore.getState().state?.myCriteria?.status).toBe('SUBMITTED');
+      expect(router.state.location.pathname).toBe(`/room/${code}/criteria`);
+      if (followUp === 'newer draft') {
+        await saveCriteriaDraft(code, participantToken, { ...criteriaInput, radiusKm: 5 });
+        const latest = await getContextState(code, participantToken);
+        act(() => useContextStore.getState().recover(scope, latest));
+      } else if (followUp === 'local edit') {
+        act(() => useContextStore.getState().editDraft({ ...criteriaInput, radiusKm: 10 }));
+      }
+      act(() => useContextStore.getState().setRecovering(false));
+      if (followUp !== 'none') {
+        expect(router.state.location.pathname).toBe(`/room/${code}/criteria`);
+        expect(
+          selected('Maximum travel distance', followUp === 'newer draft' ? '5 km' : '10 km'),
+        ).toBeChecked();
+        expect(screen.getByRole('button', { name: 'Submit Criteria' })).toBeEnabled();
+        return;
+      }
+      await screen.findByRole('heading', { name: 'Group completion' });
+      expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+      expect(router.state.location.search).toBe('');
+      expect((await getMyCriteria(code, participantToken))?.version).toBe(1);
+    },
+  );
+
   it('rejects a saved choice no longer offered by the options endpoint', async () => {
     await saveCriteriaDraft(code, token, { ...criteriaInput, radiusKm: 5 });
     server.use(

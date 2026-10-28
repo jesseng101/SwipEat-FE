@@ -4,6 +4,7 @@ interface Props {
   kind: 'proceed' | 'cancel';
   submittedCount: number;
   pendingCount: number;
+  pendingParticipants: { participantId: string; nickname: string }[];
   includesYou: boolean;
   busy: boolean;
   changed: boolean;
@@ -15,6 +16,7 @@ export function RoundActionDialog({
   kind,
   submittedCount,
   pendingCount,
+  pendingParticipants,
   includesYou,
   busy,
   changed,
@@ -38,7 +40,9 @@ export function RoundActionDialog({
     <dialog
       ref={dialog}
       aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-description`}
+      aria-describedby={
+        kind === 'proceed' ? `${id}-description ${id}-pending` : `${id}-description`
+      }
       aria-busy={busy}
       tabIndex={-1}
       onCancel={(event) => {
@@ -86,6 +90,19 @@ export function RoundActionDialog({
             ? `${submittedCount} participants have submitted. ${pendingCount} ${pendingCount === 1 ? 'participant who has' : 'participants who have'} not submitted will not take part in this round. They stay in the room and wait for the next round.${includesYou ? ' You have not submitted, so you will also wait for the next round.' : ''}`
             : 'All saved drafts and submissions for this round will be removed. Everyone returns to the Lobby. The room stays open and nobody leaves the room.'}
         </p>
+        {kind === 'proceed' && (
+          <ul
+            id={`${id}-pending`}
+            aria-label="Participants waiting for the next round"
+            className="list-disc space-y-1 pl-5 text-sm"
+          >
+            {pendingParticipants.map((person) => (
+              <li key={person.participantId} className="break-words">
+                {person.nickname}
+              </li>
+            ))}
+          </ul>
+        )}
         {changed && (
           <p role="alert" className="text-sm text-warn-700">
             The group or round has changed. Review the latest status before continuing.

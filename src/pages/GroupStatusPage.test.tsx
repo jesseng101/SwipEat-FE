@@ -88,6 +88,27 @@ function confirm() {
 }
 
 describe('T13 group completion status', () => {
+  it('names only pending participants in the Proceed confirmation (QC B1 / FR-25)', async () => {
+    await submissions([1, 2, 3]);
+    await open();
+    const status = useContextStore.getState().state!.status!;
+    fireEvent.click(screen.getByTestId('group-generate'));
+    const dialog = screen.getByRole('dialog');
+    const pending = within(dialog).getByRole('list', {
+      name: 'Participants waiting for the next round',
+    });
+    expect(
+      within(pending)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(
+      status.participants.filter((p) => p.criteriaStatus !== 'SUBMITTED').map((p) => p.nickname),
+    );
+    for (const person of status.participants.filter((p) => p.criteriaStatus === 'SUBMITTED'))
+      expect(within(pending).queryByText(person.nickname)).not.toBeInTheDocument();
+    expect(dialog).toHaveTextContent('will not take part in this round');
+  });
+
   it('supports Escape and trapped dialog focus without cancelling the round', async () => {
     await open();
     const trigger = screen.getByRole('button', { name: 'Cancel Round' });
