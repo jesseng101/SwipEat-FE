@@ -1100,6 +1100,10 @@ are separate from Vy's T20 Playwright suite and the final QA/release Definition 
 T15 PR #18 is merged into `dev` as `13e0b6f`. T17 includes that merged baseline;
 the integration guide records the remaining QA and release checks.
 
+## End-to-end tests with Playwright (T20)
+
+Browser tests drive the real frontend and backend with one isolated browser per participant: `E2E_ENV=staging npm run test:playwright` (or against a local stack with `npm run test:playwright`). The scenarios, variables and known issues are in [`playwright/README.md`](playwright/README.md). `npm test` (Vitest) does not run them.
+
 ## Troubleshooting
 
 - **Blank page or `Invalid environment variables`** – `.env` has a wrong value; copy `.env.example` again.
