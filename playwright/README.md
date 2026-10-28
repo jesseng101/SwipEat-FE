@@ -43,6 +43,7 @@ npm run test:playwright:report                    # open the HTML report of the 
 | `10-round-lifecycle`  | Cancel with confirmation, a Guest leaves, the Host leaves and hands over, deep links                                                                                          | TC_EP2_51, 61, 64, 66, 126, 133                                     |
 | `11-disconnect`       | Reconnecting and coming back; away > 60 s is removed; Host away > 60 s hands the room over (these wait about 70 s)                                                            | TC_EP2_47–48, 62, 67, 69                                            |
 | `12-generate-twice`   | Generate in two Host tabs at once: no error, one deck for everybody                                                                                                           | TC_EP2_90, 91, 145                                                  |
+| `13-edge-cases`       | Start while someone is in the grace period; a draft after No Match blocks the retry; plain-language errors; no "None" option for dietary/allergies                            | TC_EP2_03, 107, 122, 130                                            |
 
 Not automated here (need a database edit or a controlled failure): room expiry and closure, generation failure, grace-period timing. They stay in the manual test plan.
 
