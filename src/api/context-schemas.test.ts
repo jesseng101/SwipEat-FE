@@ -111,6 +111,17 @@ describe('Epic 2 response/event schemas', () => {
     expect(contextStateSchema.parse(state).me.inRound).toBe(false);
   });
 
+  it('accepts an optional me.participation consistent with inRound (v0.5.0)', () => {
+    const state = stateFixture();
+    expect(contextStateSchema.parse(state).me.participation).toBeUndefined();
+    state.me.participation = 'INCLUDED';
+    expect(contextStateSchema.safeParse(state).success).toBe(true);
+    state.me.participation = 'EXCLUDED';
+    expect(contextStateSchema.safeParse(state).success).toBe(false);
+    state.me.participation = null;
+    expect(contextStateSchema.safeParse(state).success).toBe(false);
+  });
+
   it('rejects a recovery response containing another round’s deck or private data for a waiting member', () => {
     const state = stateFixture();
     state.deck = deckFixture();

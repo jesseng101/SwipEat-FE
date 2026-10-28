@@ -383,6 +383,53 @@ describe('T13 group completion status', () => {
     expect(screen.getByRole('link', { name: 'Review My Criteria' })).toBeInTheDocument();
     expect(screen.getByText('Mandatory constraints were not relaxed.')).toBeInTheDocument();
   });
+  it('keeps the locked Included set after No Match: no second Proceed while one resubmits (BR-08)', async () => {
+    await submissions([2, 3]);
+    await submitCriteria(code, token(), { ...criteriaInput, allergies: ['SESAME'] });
+    await open();
+    fireEvent.click(screen.getByTestId('group-generate'));
+    confirm();
+    await screen.findByRole('heading', { name: 'No matching places' });
+    // An Included Participant edits after No Match; two excluded members remain pending in the room.
+    await act(() => saveCriteriaDraft(code, token(2), criteriaInput));
+    await screen.findByText(/Everyone included in this round must submit again/);
+    expect(screen.getByText('2 of 3 participants submitted.')).toBeInTheDocument();
+    expect(screen.getByTestId('group-generate')).toBeDisabled();
+    expect(
+      screen.queryByRole('button', { name: 'Proceed with Submitted Participants' }),
+    ).not.toBeInTheDocument();
+    // Resubmitting the identical set stays blocked as unchanged (VE-13), so change one value.
+    await act(() => submitCriteria(code, token(2), { ...criteriaInput, radiusKm: 15 }));
+    await waitFor(() => expect(screen.getByTestId('group-generate')).toBeEnabled());
+    // Excluded members are still pending in the room, but the locked set needs no confirmation.
+    expect(screen.getByTestId('group-generate')).not.toHaveTextContent(
+      'Proceed with Submitted Participants',
+    );
+  });
+  it('shows GENERATION_IN_PROGRESS as generating, not as an error (VE-15)', async () => {
+    await submissions([1, 2, 3, 4, 5]);
+    await open();
+    server.use(
+      http.post(
+        generateUrl,
+        async () => {
+          // Another Host tab already started this generation.
+          await mockRoomStore.run(() =>
+            mockContextStore.run(() => mockContextStore.beginGenerate(code, token(), {})),
+          );
+          return HttpResponse.json(
+            { error: { code: 'GENERATION_IN_PROGRESS', message: 'busy' } },
+            { status: 409 },
+          );
+        },
+        { once: true },
+      ),
+    );
+    fireEvent.click(screen.getByTestId('group-generate'));
+    await screen.findByRole('heading', { name: 'Generating Master Deck' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('busy')).not.toBeInTheDocument();
+  });
   it('recovers a generation failure and supports a valid retry', async () => {
     await submissions([1, 2, 3, 4, 5]);
     await open();

@@ -30,7 +30,8 @@ const errorMessages = {
   DECK_NOT_FOUND: 'The group’s places are not ready yet.',
   CONTEXT_NOT_STARTED: 'This round is no longer active. Return to the lobby.',
   NOT_ENOUGH_PARTICIPANTS: 'At least 3 participants are required.',
-  NOT_ENOUGH_SUBMISSIONS: 'At least 3 participants must submit their criteria.',
+  NOT_ENOUGH_SUBMISSIONS:
+    'At least 3 participants must submit, and everyone included in this round must resubmit.',
   CONFIRMATION_REQUIRED:
     'Confirm that participants who have not submitted will wait for the next round.',
   DECK_ALREADY_FINALIZED: 'The group’s places are already ready.',

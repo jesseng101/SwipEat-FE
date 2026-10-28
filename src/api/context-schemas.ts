@@ -154,6 +154,8 @@ export const contextStateSchema = z
       participantId: z.uuid(),
       role: z.enum(['HOST', 'GUEST']),
       inRound: z.boolean(),
+      // v0.5.0 additive field; optional so a BE without it still parses (§6.9).
+      participation: z.enum(['ROSTER', 'INCLUDED', 'EXCLUDED', 'WAITING']).nullable().optional(),
       waitingReason: z.enum(['JOINED_DURING_ROUND', 'NOT_SUBMITTED_WHEN_PROCEEDED']).nullable(),
     }),
     status: contextStatusSchema.nullable(),
@@ -161,24 +163,33 @@ export const contextStateSchema = z
     deck: masterDeckSchema.nullable(),
   })
   .superRefine((state, ctx) => {
-    const invalid = !state.round
-      ? state.status !== null ||
-        state.myCriteria !== null ||
-        state.deck !== null ||
-        state.me.inRound ||
-        state.me.waitingReason !== null
-      : state.round.phase === 'CANCELLED' ||
-        !state.status ||
-        state.status.round.roundNo !== state.round.roundNo ||
-        state.status.round.phase !== state.round.phase ||
-        state.me.inRound !==
-          state.status.participants.some((p) => p.participantId === state.me.participantId) ||
-        (state.me.inRound
-          ? state.me.waitingReason !== null
-          : state.me.waitingReason === null || state.myCriteria !== null || state.deck !== null) ||
-        (state.deck !== null &&
-          (state.round.phase !== 'DECK_READY' || state.deck.roundNo !== state.round.roundNo)) ||
-        (state.me.inRound && state.round.phase === 'DECK_READY' && state.deck === null);
+    const { participation } = state.me;
+    const invalid =
+      (participation !== undefined &&
+        (!state.round
+          ? participation !== null
+          : participation === null ||
+            state.me.inRound !== (participation === 'ROSTER' || participation === 'INCLUDED'))) ||
+      (!state.round
+        ? state.status !== null ||
+          state.myCriteria !== null ||
+          state.deck !== null ||
+          state.me.inRound ||
+          state.me.waitingReason !== null
+        : state.round.phase === 'CANCELLED' ||
+          !state.status ||
+          state.status.round.roundNo !== state.round.roundNo ||
+          state.status.round.phase !== state.round.phase ||
+          state.me.inRound !==
+            state.status.participants.some((p) => p.participantId === state.me.participantId) ||
+          (state.me.inRound
+            ? state.me.waitingReason !== null
+            : state.me.waitingReason === null ||
+              state.myCriteria !== null ||
+              state.deck !== null) ||
+          (state.deck !== null &&
+            (state.round.phase !== 'DECK_READY' || state.deck.roundNo !== state.round.roundNo)) ||
+          (state.me.inRound && state.round.phase === 'DECK_READY' && state.deck === null));
     if (invalid) ctx.addIssue({ code: 'custom', message: 'Inconsistent round recovery state.' });
   }) satisfies z.ZodType<ContextStateDto>;
 

@@ -250,6 +250,8 @@ export interface GenerateDeckBody {
 // ─── Recovery (§6.9) ─────────────────────────────────────────────────────────
 
 export type WaitingReason = 'JOINED_DURING_ROUND' | 'NOT_SUBMITTED_WHEN_PROCEEDED';
+/** §3.4 – ROSTER before the Included set is locked; INCLUDED / EXCLUDED after it */
+export type RoundParticipation = 'ROSTER' | 'INCLUDED' | 'EXCLUDED' | 'WAITING';
 
 export interface ContextStateDto {
   /** Null = Lobby (no round, or the last one was cancelled) */
@@ -258,6 +260,11 @@ export interface ContextStateDto {
     participantId: string;
     role: 'HOST' | 'GUEST';
     inRound: boolean;
+    /**
+     * v0.5.0, null when round = null. Optional until every BE build sends it; screens still
+     * derive from inRound and waitingReason.
+     */
+    participation?: RoundParticipation | null;
     /** Set when round ≠ null and inRound = false */
     waitingReason: WaitingReason | null;
   };
