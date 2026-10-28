@@ -1,6 +1,8 @@
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 
+import { API_URL } from './env';
+
 import {
   CreateRoomScreen,
   CriteriaScreen,
@@ -51,6 +53,37 @@ export class Participant {
   /** Another tab of the same session (shares storage with the first page). */
   async newTab(): Promise<Page> {
     return this.context.newPage();
+  }
+
+  /** The id and token the frontend keeps for this room (same storage the app reads). */
+  async session(roomCode: string): Promise<{ participantId: string; participantToken: string }> {
+    const page = this.context.pages()[0] ?? (await this.context.newPage());
+    const raw = await page.evaluate(
+      (key) => localStorage.getItem(key),
+      `swipeat:session:${roomCode.toUpperCase()}`,
+    );
+    if (!raw) throw new Error(`${this.nickname} has no stored session for ${roomCode}`);
+    return JSON.parse(raw) as { participantId: string; participantToken: string };
+  }
+
+  /**
+   * Leaves the room with this person's own session (`DELETE /participants/me`). The EPIC 2
+   * screens (criteria, status, deck) have no Leave control; only the Lobby has, so a person who is
+   * inside a round cannot leave from the UI. The request is what the Lobby button sends.
+   */
+  async leaveRoom(roomCode: string, newHost?: Participant): Promise<void> {
+    const { participantToken } = await this.session(roomCode);
+    const body = newHost
+      ? { newHostParticipantId: (await newHost.session(roomCode)).participantId }
+      : undefined;
+    const response = await this.context.request.delete(
+      `${API_URL}/api/v1/rooms/${roomCode}/participants/me`,
+      {
+        headers: { Authorization: `Bearer ${participantToken}` },
+        ...(body ? { data: body } : {}),
+      },
+    );
+    expect(response.status(), await response.text()).toBe(204);
   }
 
   async close(): Promise<void> {
