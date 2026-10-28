@@ -51,6 +51,14 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
   const unavailable = Boolean(pending) || ctx.reconnecting || ctx.recovering || recoveryFailed;
   const canGenerate = host && phase === 'COLLECTING' && status.canGenerate && !unavailable;
   const canCancel = host && editable && !unavailable;
+  // Once the Included set is locked (BR-08, BR-34), NOT_ENOUGH_SUBMISSIONS means an Included
+  // Participant edited after No Match / failure and must resubmit; there is no second Proceed.
+  // INCLUDED / EXCLUDED only exist after the lock; with ≥ 3 submissions the block implies it too.
+  const includedPending =
+    status.blockingReason === 'NOT_ENOUGH_SUBMISSIONS' &&
+    (state.me.participation === 'INCLUDED' ||
+      state.me.participation === 'EXCLUDED' ||
+      status.submittedCount >= 3);
   const changed =
     dialog !== null &&
     (dialog.signature !== signature(state) || ctx.reconnecting || ctx.recovering || recoveryFailed);
@@ -62,7 +70,9 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
         : status.blockingReason === 'TOO_FEW_PARTICIPANTS'
           ? 'Fewer than 3 participants remain. Generation is blocked. The host can cancel this round and return everyone to the Lobby.'
           : status.blockingReason === 'NOT_ENOUGH_SUBMISSIONS'
-            ? 'At least 3 participants must submit before the host can generate places.'
+            ? includedPending
+              ? 'Everyone included in this round must submit again before the host can retry. The host can wait or cancel this round.'
+              : 'At least 3 participants must submit before the host can generate places.'
             : status.blockingReason === 'NO_MATCH_UNCHANGED'
               ? 'Someone must review and change their criteria before the host can try again.'
               : status.requiresConfirmation
@@ -155,6 +165,9 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
       setDialog(null);
       if (['INVALID_SESSION', 'NOT_A_PARTICIPANT', 'ROOM_CLOSED', 'ROOM_EXPIRED'].includes(code))
         actions.reportError(code);
+      // VE-15: another request is already generating. Not a failure; recovery shows GENERATING
+      // and the running request publishes the outcome through deck:* events.
+      else if (code === 'GENERATION_IN_PROGRESS') await actions.refresh();
       else {
         setError(code);
         if (code === 'GENERATION_FAILED') actions.reportError(code);

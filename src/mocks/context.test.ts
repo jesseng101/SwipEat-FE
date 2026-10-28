@@ -252,6 +252,47 @@ describe('Epic 2 mock HTTP flows', () => {
     expect((await getContextState(code, token(4))).me.inRound).toBe(false);
     expect((await generateDeck(code, host))?.size).toBe(20);
   });
+  it('locks the Included set on the first generate and reports participation (v0.5.0)', async () => {
+    await startContext(code, host);
+    expect((await getContextState(code, host)).me.participation).toBe('ROSTER');
+    await Promise.all(
+      [1, 2, 3].map((n) =>
+        submitCriteria(code, token(n), {
+          ...criteriaInput,
+          allergies: n === 1 ? ['SESAME'] : [],
+        }),
+      ),
+    );
+    await expect(
+      generateDeck(code, host, { proceedWithSubmittedOnly: true }),
+    ).rejects.toMatchObject({ code: 'NO_MATCHING_PLACES' });
+    expect((await getContextState(code, host)).me.participation).toBe('INCLUDED');
+    expect((await getContextState(code, token(4))).me.participation).toBe('EXCLUDED');
+    await saveCriteriaDraft(code, token(2), criteriaInput);
+    expect(await getContextStatus(code, host)).toMatchObject({
+      totalCount: 3,
+      submittedCount: 2,
+      canGenerate: false,
+      requiresConfirmation: false,
+      blockingReason: 'NOT_ENOUGH_SUBMISSIONS',
+    });
+    // No second Proceed: the pending Included Participant cannot be excluded now.
+    await expect(
+      generateDeck(code, host, { proceedWithSubmittedOnly: true }),
+    ).rejects.toMatchObject({ code: 'NOT_ENOUGH_SUBMISSIONS' });
+    await submitCriteria(code, token(2), { ...criteriaInput, radiusKm: 15 });
+    await submitCriteria(code, host, criteriaInput);
+    // A departed Included submission stays in the snapshot and still counts (§8.3).
+    await leaveRoom(code, token(3));
+    expect(await getContextStatus(code, host)).toMatchObject({
+      totalCount: 3,
+      submittedCount: 3,
+      canGenerate: true,
+      requiresConfirmation: false,
+    });
+    expect((await getContextStatus(code, host)).participants).toHaveLength(2);
+    expect((await generateDeck(code, host))?.size).toBeGreaterThan(0);
+  });
   it('recalculates readiness and Host role after Epic 1 membership changes', async () => {
     await ready();
     await leaveRoom(code, token(2));

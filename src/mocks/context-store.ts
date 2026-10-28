@@ -27,6 +27,8 @@ const roundSchema = roundDtoSchema.extend({
   deck: masterDeckSchema.nullable(),
   noMatchFingerprint: z.string().nullable(),
   lastFailure: z.literal('GENERATION_FAILED').nullable().optional(),
+  /** Set by the first generate that passes its checks; `members` is then the Included set. */
+  includedLocked: z.boolean().optional(),
 });
 const snapshotSchema = z.record(z.string(), roundSchema);
 type MockRound = z.infer<typeof roundSchema>;
@@ -125,8 +127,13 @@ export class MockContextStore {
     const round = stored?.phase !== 'CANCELLED' ? stored : undefined;
     if (round) {
       const ids = new Set(lobby.participants.map((p) => p.participantId));
-      round.members = round.members.filter((id) => ids.has(id));
-      for (const id of Object.keys(round.criteria)) if (!ids.has(id)) delete round.criteria[id];
+      // After the lock a departed Included submission stays in the snapshot (BR-37, §8.3);
+      // a departed record that is back in DRAFT has no valid submission and is dropped.
+      const kept = (id: string) =>
+        ids.has(id) ||
+        (round.includedLocked === true && round.criteria[id]?.status === 'SUBMITTED');
+      round.members = round.members.filter(kept);
+      for (const id of Object.keys(round.criteria)) if (!kept(id)) delete round.criteria[id];
     }
     if (needsRound && !round) throw new MockApiError('CONTEXT_NOT_STARTED', 409);
     if (member && !round!.members.includes(me.participantId))
@@ -146,14 +153,17 @@ export class MockContextStore {
         connectionStatus: p.connectionStatus,
         criteriaStatus: round.criteria[p.participantId]?.status ?? ('NOT_STARTED' as const),
       }));
-    const totalCount = participants.length;
-    const submittedCount = participants.filter((p) => p.criteriaStatus === 'SUBMITTED').length;
+    // Counts use `members`, so a departed Included submission still counts (§8.3).
+    const totalCount = round.members.length;
+    const submittedCount = round.members.filter(
+      (id) => round.criteria[id]?.status === 'SUBMITTED',
+    ).length;
     const pendingCount = totalCount - submittedCount;
     const sameInput = round.phase === 'NO_MATCH' || fingerprint(round) === round.noMatchFingerprint;
     const blockingReason =
       totalCount < 3
         ? 'TOO_FEW_PARTICIPANTS'
-        : submittedCount < 3
+        : submittedCount < 3 || (round.includedLocked && pendingCount > 0)
           ? 'NOT_ENOUGH_SUBMISSIONS'
           : sameInput
             ? 'NO_MATCH_UNCHANGED'
@@ -181,6 +191,15 @@ export class MockContextStore {
         participantId: me.participantId,
         role: me.role,
         inRound,
+        participation: !round
+          ? null
+          : inRound
+            ? round.includedLocked
+              ? 'INCLUDED'
+              : 'ROSTER'
+            : round.excluded.includes(me.participantId)
+              ? 'EXCLUDED'
+              : 'WAITING',
         waitingReason:
           !round || inRound
             ? null
@@ -261,16 +280,21 @@ export class MockContextStore {
       throw new MockApiError('CRITERIA_UNCHANGED', 409);
     const status = this.statusOf(round, lobby);
     if (status.totalCount < 3) throw new MockApiError('NOT_ENOUGH_PARTICIPANTS', 409);
-    if (status.submittedCount < 3) throw new MockApiError('NOT_ENOUGH_SUBMISSIONS', 409);
+    // No second Proceed: once locked, every Included Participant must be submitted (BR-08, BR-34).
+    if (status.blockingReason === 'NOT_ENOUGH_SUBMISSIONS')
+      throw new MockApiError('NOT_ENOUGH_SUBMISSIONS', 409);
     const parsed = z
       .strictObject({ proceedWithSubmittedOnly: z.boolean().optional() })
       .safeParse((readRequest ? await readRequest() : body) ?? {});
     if (!parsed.success) throw new MockApiError('VALIDATION_ERROR', 400);
     if (status.pendingCount && parsed.data.proceedWithSubmittedOnly !== true)
       throw new MockApiError('CONFIRMATION_REQUIRED', 409);
-    const pending = round.members.filter((id) => round.criteria[id]?.status !== 'SUBMITTED');
-    round.excluded.push(...pending);
-    round.members = round.members.filter((id) => !pending.includes(id));
+    if (!round.includedLocked) {
+      const pending = round.members.filter((id) => round.criteria[id]?.status !== 'SUBMITTED');
+      round.excluded.push(...pending);
+      round.members = round.members.filter((id) => !pending.includes(id));
+      round.includedLocked = true;
+    }
     round.phase = 'GENERATING';
     round.lastFailure = null;
     return {
