@@ -574,6 +574,36 @@ git switch -c feature/epic1-<short-name>
 - Open a PR into `dev`. It needs green CI and 1 approval. Keep PRs small (one or two steps).
 - `dev` is merged into `main` and tagged at the end of each sprint.
 
+## Staging deploy
+
+| Environment | Branch | Frontend (Vercel)                                                  | Backend (Render)                          |
+| ----------- | ------ | ------------------------------------------------------------------ | ----------------------------------------- |
+| Production  | `main` | project `swipeat` – Git integration                                | `https://swipeat-be.onrender.com`         |
+| Staging     | `dev`  | project `swipeat-staging` – `.github/workflows/deploy-staging.yml` | `https://swipeat-be-staging.onrender.com` |
+
+Every push to `dev` (and **Run workflow** on the Actions tab) runs lint and tests, builds with `VITE_API_URL` = the staging backend and `VITE_USE_MOCK=false`, checks the bundle really targets that URL, and deploys to the production domain of the `swipeat-staging` Vercel project. The step summary shows the deployment URL. When `STAGING_FE_URL` is set it also checks that `/`, `/join/<code>` and `/room/<code>/criteria` return 200 (SPA rewrite in `vercel.json`) and wakes the free Render backend.
+
+Why a workflow: Vercel Hobby blocks Git-triggered builds of commits whose author is not in the Vercel team. The workflow deploys with the repository owner's token from a copy without `.git`, so the deployment is attributed to the owner. A separate project keeps staging on a public production domain (preview URLs sit behind Vercel login) with its own settings.
+
+One-time setup (repository owner):
+
+1. Vercel → **Add New → Project** named `swipeat-staging`, without connecting a Git repository (or disconnect it under Settings → Git), so only the workflow deploys it. Framework: Vite.
+2. Vercel → Account Settings → **Tokens** → create a token with access to the team.
+3. GitHub → this repository → Settings → **Secrets and variables → Actions**:
+
+   | Kind     | Name                        | Value                                                                       |
+   | -------- | --------------------------- | --------------------------------------------------------------------------- |
+   | Secret   | `VERCEL_TOKEN`              | the token from step 2                                                       |
+   | Secret   | `VERCEL_ORG_ID`             | team id (Vercel → team Settings → General → Team ID)                        |
+   | Secret   | `VERCEL_STAGING_PROJECT_ID` | project id of `swipeat-staging` (Settings → General → Project ID)           |
+   | Variable | `STAGING_FE_URL`            | staging domain, e.g. `https://swipeat-staging.vercel.app` (no trailing `/`) |
+   | Variable | `STAGING_API_URL`           | optional; defaults to `https://swipeat-be-staging.onrender.com`             |
+
+4. Render → `SwipEat-BE-staging` → Environment: set `FRONTEND_URL` to the same value as `STAGING_FE_URL` (CORS and share links), then redeploy.
+5. Actions → **Deploy staging** → **Run workflow** on `dev`.
+
+The `TEAM_SEED` place data is allowed on staging (demo / QA) but never on production (Spec v1.1 BR-41).
+
 ## Epic 2 foundation (T10)
 
 Contract: `SwipEat-BE/docs/api-contract-epic2.md` v0.4.2, together with
