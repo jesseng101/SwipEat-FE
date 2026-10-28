@@ -1085,6 +1085,21 @@ The FE follows contract v0.4.2, including `{ deck: null }` for Generate by a Hos
 round. Socket shapes are unchanged. Do not mark the task/release Done solely from mock tests:
 review, merged dependency verification and the agreed QA checks still apply.
 
+## Epic 2 real backend integration (T17)
+
+Run with `VITE_USE_MOCK=false` against the migrated, seeded BE and an exactly matching
+`FRONTEND_URL`. The [T17 integration guide](docs/epic2-integration.md) includes PowerShell
+setup using the BE repository defaults, optional local ports/database settings, an opt-in
+`VITEST_MAX_WORKERS` limit, and a repeatable `npm run test:integration:real` browser smoke
+check. The current contract reference is BE v0.5.0 (Spec v1.1); the recorded runtime checks
+cover implemented v0.4.3 behaviour. The guide identifies the remaining v0.5.0 work and
+records the five manual lifecycle checks separately from the automated smoke runner.
+
+Use the [Epic 2 demo script](docs/epic2-demo.md) for the Sprint review. Local smoke checks
+are separate from Vy's T20 Playwright suite and the final QA/release Definition of Done.
+T15 PR #18 is merged into `dev` as `13e0b6f`. T17 includes that merged baseline;
+the integration guide records the remaining QA and release checks.
+
 ## Troubleshooting
 
 - **Blank page or `Invalid environment variables`** – `.env` has a wrong value; copy `.env.example` again.

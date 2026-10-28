@@ -90,6 +90,81 @@ async function submitAll() {
 }
 
 describe('T15 integrated Lobby and round recovery on PR21/PR22', () => {
+  it('retries a failed T17 entry recovery without routing from the inherited Guest snapshot', async () => {
+    await startContext(code, token());
+    const late = await joinRoom(code, { nickname: 'Recovering Host' });
+    const inherited = await getContextState(code, late.participantToken);
+    await leaveRoom(code, token(), late.participant.participantId);
+    await saveMember(late.participantToken);
+    const scope = { roomCode: code, participantId: late.participant.participantId };
+    useContextStore.getState().activate(scope);
+    useContextStore.getState().recover(scope, inherited);
+    server.use(http.get(stateUrl, () => HttpResponse.error(), { once: true }));
+    const router = createMemoryRouter(routes, {
+      initialEntries: [`/room/${code}/status?view=true`],
+    });
+    render(<RouterProvider router={router} />);
+    await screen.findByRole('heading', { name: 'Unable to load this round' });
+    expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+    expect(screen.queryByTestId('group-status-page')).not.toBeInTheDocument();
+    expect(useContextStore.getState().state).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByTestId('group-status-page');
+    await recovered();
+    expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+    expect(useContextStore.getState().state?.me).toMatchObject({ role: 'HOST', inRound: false });
+    expect(screen.getByRole('button', { name: 'Cancel Round' })).toBeEnabled();
+    expect(useContextStore.getState().state?.deck).toBeNull();
+  });
+
+  it.each(['COLLECTING', 'DECK_READY'] as const)(
+    'recovers a newly transferred Host before routing from an inherited Guest snapshot in %s',
+    async (phase) => {
+      await startContext(code, token());
+      const late = await joinRoom(code, { nickname: 'Transferred Host' });
+      const inherited = await getContextState(code, late.participantToken);
+      await leaveRoom(code, token(), late.participant.participantId);
+      if (phase === 'DECK_READY') {
+        await Promise.all([2, 3, 4, 5].map((n) => submitCriteria(code, token(n), criteriaInput)));
+        await generateDeck(code, late.participantToken);
+      }
+      await saveMember(late.participantToken);
+      const inheritedScope = { roomCode: code, participantId: late.participant.participantId };
+      useContextStore.getState().activate(inheritedScope);
+      useContextStore.getState().recover(inheritedScope, inherited);
+      const router = createMemoryRouter(routes, {
+        initialEntries: [`/room/${code}/status?view=true`],
+      });
+      const reads = vi.fn();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      server.use(
+        http.get(stateUrl, async () => {
+          reads();
+          await gate;
+          return undefined;
+        }),
+      );
+      render(<RouterProvider router={router} />);
+      try {
+        await waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+        expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+        expect(screen.queryByTestId('group-status-page')).not.toBeInTheDocument();
+      } finally {
+        await act(async () => release());
+      }
+      await screen.findByTestId('group-status-page');
+      await recovered();
+      expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+      expect(useContextStore.getState().state?.me).toMatchObject({ role: 'HOST', inRound: false });
+      expect(useContextStore.getState().state?.deck).toBeNull();
+      expect(useContextStore.getState().state?.myCriteria).toBeNull();
+      expect(socket.disconnect).not.toHaveBeenCalled();
+    },
+  );
+
   it('has one context-event owner and does not recover the round for ordinary Lobby presence', async () => {
     await saveMember();
     renderLobby();

@@ -18,7 +18,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:unit": "vitest run src",
-    "test:e2e": "vitest run e2e"
+    "test:e2e": "vitest run e2e",
+    "test:integration:real": "node scripts/epic2-real-smoke.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
