@@ -60,14 +60,8 @@ test('Proceed with three of four submitted: the pending member is excluded and g
   });
 });
 
-/**
- * Spec v1.1 FR-25 / TC_EP2_58: the confirmation must name the pending members by nickname.
- * The dialog currently shows counts only ("1 participant who has not submitted…"), so this is
- * expected to fail until the frontend is fixed. `test.fail` keeps the suite green and turns red
- * when the defect is fixed, as a reminder to delete the annotation.
- */
+/** Spec v1.1 FR-25 / TC_EP2_58 (QC B1): the confirmation names the pending members by nickname. */
 test('Proceed confirmation names the pending member (FR-25)', async ({ openRoom }) => {
-  test.fail(true, 'FR-25: the Proceed dialog does not name pending participants yet');
   const room = await openRoom({
     host: 'Thy',
     guests: ['Bao', 'An', 'Minh'],

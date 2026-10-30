@@ -381,6 +381,7 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
           kind={dialog.kind}
           submittedCount={status.submittedCount}
           pendingCount={status.pendingCount}
+          pendingParticipants={status.participants.filter((p) => p.criteriaStatus !== 'SUBMITTED')}
           includesYou={status.participants.some(
             (p) => p.participantId === state.me.participantId && p.criteriaStatus !== 'SUBMITTED',
           )}
