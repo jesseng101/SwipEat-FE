@@ -104,12 +104,10 @@ test.describe('Personal criteria form', () => {
   });
 
   /**
-   * Contract §10.2 #12 (BA, WF-08): the "demo data, not a food-safety guarantee" notice must show
-   * before people rely on dietary or allergy choices. It is only on the deck screen today.
-   * Expected to fail until the criteria form shows it; delete the annotation then.
+   * Contract §10.2 #12 (BA, WF-08, QC B4): the "demo data, not a food-safety guarantee" notice
+   * shows on the criteria form before people rely on dietary or allergy choices.
    */
   test('the demo-data notice is shown on the criteria form (TC_EP2_139)', async ({ openRoom }) => {
-    test.fail(true, 'TC_EP2_139: the criteria form has no demo-data notice yet');
     const room = await openRoom({ host: 'Thy', guests: ['Bao', 'An'], preset: PRESETS.hcmut1 });
     await room.startRound();
     await expect(

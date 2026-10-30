@@ -143,13 +143,8 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
     if (
       submittedVersion !== null &&
       !pending &&
-      ctx.scope === scope &&
-      ctx.state?.round?.roundNo === roundNo &&
-      ctx.state.me.inRound &&
-      !ctx.recovering &&
-      !ctx.reconnecting &&
-      !isBlockingContextError(ctx.error) &&
-      ctx.state.myCriteria?.status === 'SUBMITTED' &&
+      canEditCriteria(ctx, scope, roundNo) &&
+      ctx.state?.myCriteria?.status === 'SUBMITTED' &&
       ctx.state.myCriteria.version === submittedVersion &&
       !ctx.localDraft &&
       !ctx.conflict
