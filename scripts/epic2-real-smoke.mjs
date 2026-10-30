@@ -198,8 +198,15 @@ async function createGroup(count = 3, preset = 'hcmut-1') {
 async function start({ host, group }) {
   await host.until(`!document.querySelector('[data-testid=start-context-button]').disabled`);
   await host.button('Start Context Collection');
-  for (const tab of group)
+  for (const tab of group) {
     await tab.until(`Boolean(document.querySelector('[data-testid=criteria-submit]'))`);
+    assert(
+      await tab.evaluate(
+        `(()=>{const n=document.querySelector('[data-testid=criteria-demo-notice]');const choices=document.querySelector('fieldset input[name=dietary]');return Boolean(n && /demo data/i.test(n.textContent) && /not.*guarantee.*food safety/i.test(n.textContent) && choices && (n.compareDocumentPosition(choices) & Node.DOCUMENT_POSITION_FOLLOWING) && document.documentElement.scrollWidth<=innerWidth)})()`,
+      ),
+      'QC B4: a visible demo-data limitation must precede dietary/allergy choices without overflow',
+    );
+  }
 }
 async function submit(tab, { radius = '3', dietary, allergy } = {}) {
   await tab.choice('radiusKm', radius);
@@ -211,6 +218,7 @@ async function submit(tab, { radius = '3', dietary, allergy } = {}) {
   await tab.until(
     `location.pathname.endsWith('/status') && Boolean(document.querySelector('[data-testid=group-status-page]'))`,
   );
+  assert(await tab.evaluate(`location.search===''`), 'QC B2: Submit must clear the edit query');
 }
 async function snapshot(tab) {
   return tab.evaluate(
@@ -361,6 +369,13 @@ async function snapshot(tab) {
     );
     await proceed.host.button('Proceed with Submitted Participants');
     await proceed.host.until(`Boolean(document.querySelector('dialog[open]'))`);
+    assert.deepEqual(
+      await proceed.host.evaluate(
+        `[...document.querySelectorAll('dialog[open] ul li')].map(e=>e.textContent.trim())`,
+      ),
+      ['T17 Host'],
+      'QC B1: Proceed names the pending Host and excludes submitted Guests from the warning',
+    );
     assert(
       (await snapshot(proceed.host)).round.phase === 'COLLECTING',
       'Confirmation must precede generation',
