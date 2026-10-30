@@ -9,6 +9,7 @@ import { getSession } from '../lib/session';
 import { roomCodeSchema } from '../lib/validation';
 import { useContextStore } from '../stores/context';
 import { RoomErrorState } from './RoomErrorState';
+import { RoundLeaveControl } from './RoundLeaveControl';
 
 export function ContextBoundary() {
   const { roomCode } = useParams<{ roomCode: string }>();
@@ -131,6 +132,7 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
           reportError: (code: string) => controller.current?.reportError(code),
         }}
       />
+      <RoundLeaveControl roomCode={roomCode} inRound={state.me.inRound} />
     </>
   );
 }

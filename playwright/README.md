@@ -63,6 +63,6 @@ Selectors use the existing `data-testid` attributes (`criteria-form`, `group-gen
 ## Known issues the suite reports
 
 - **TC_EP2_139 (expected failure)** – the criteria form has no demo-data notice (contract §10.2 #12); `08-criteria-form` has a `test.fail` for it.
-- **No Leave button in a round** – the criteria, status and deck screens have no Leave control (only the Lobby has one), so `10-round-lifecycle` leaves with the same request the Lobby button sends (`DELETE /participants/me`).
+- **Leave in a round goes through the API** – the criteria, status and deck screens now have a Leave button (`data-testid="round-leave-button"`, contract §10.2 #15, QC B5), but `10-round-lifecycle` still leaves with `DELETE /participants/me`. Add a scenario that clicks the button and confirms the dialog (Guest, Host with transfer, lone Host).
 - **FR-25 (expected failure)** – the Proceed confirmation shows only counts, not the nicknames of the pending members (Spec v1.1 FR-25, TC_EP2_58). `04-proceed` has a test annotated with `test.fail`; when the frontend is fixed that test starts to fail – delete the annotation then.
 - **Intermittent: Submit stays on the form** – in about one run in ten on staging the person who just pressed Submit ends on `/room/:code/criteria?edit=true` showing "Submitted" instead of moving to the status screen, and no click on "Edit" happened. The scenarios retry twice, so such a run is reported as _flaky_, not failed. The failure message names the participant and lists the pages they went through.
