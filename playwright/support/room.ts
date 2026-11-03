@@ -67,9 +67,9 @@ export class Participant {
   }
 
   /**
-   * Leaves the room with this person's own session (`DELETE /participants/me`). The EPIC 2
-   * screens (criteria, status, deck) have no Leave control; only the Lobby has, so a person who is
-   * inside a round cannot leave from the UI. The request is what the Lobby button sends.
+   * Leaves the room with this person's own session (`DELETE /participants/me`), the request the
+   * Leave buttons send. The criteria, status and deck screens now have a Leave button
+   * (`round-leave-button`, contract §10.2 #15); this helper does not click it yet.
    */
   async leaveRoom(roomCode: string, newHost?: Participant): Promise<void> {
     const { participantToken } = await this.session(roomCode);

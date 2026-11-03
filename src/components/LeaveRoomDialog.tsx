@@ -10,6 +10,8 @@ interface Props {
   busy: boolean;
   error?: string;
   refreshRequired: boolean;
+  /** Extra consequence shown while a round is running (criteria are removed from the round) */
+  roundNote?: string;
   onRefresh: () => void;
   onConfirm: () => void;
   onCancel: () => void;
@@ -23,6 +25,7 @@ export function LeaveRoomDialog({
   busy,
   error,
   refreshRequired,
+  roundNote,
   onRefresh,
   onConfirm,
   onCancel,
@@ -50,7 +53,7 @@ export function LeaveRoomDialog({
     <dialog
       ref={dialog}
       aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-description`}
+      aria-describedby={roundNote ? `${id}-description ${id}-note` : `${id}-description`}
       aria-busy={busy}
       tabIndex={-1}
       onKeyDown={(event) => {
@@ -107,6 +110,11 @@ export function LeaveRoomDialog({
               ? 'Leaving will close the room for everyone.'
               : 'You will leave this room. To return, join again with a nickname.'}
         </p>
+        {roundNote && (
+          <p id={`${id}-note`} className="text-sm leading-relaxed text-muted">
+            {roundNote}
+          </p>
+        )}
         {mode === 'transfer' && (
           <fieldset disabled={busy || refreshRequired} className="space-y-2">
             <legend className="sr-only">New host</legend>

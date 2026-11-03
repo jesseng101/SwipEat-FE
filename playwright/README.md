@@ -62,5 +62,5 @@ Selectors use the existing `data-testid` attributes (`criteria-form`, `group-gen
 
 ## Known issues the suite reports
 
-- **No Leave button in a round** – the criteria, status and deck screens have no Leave control (only the Lobby has one), so `10-round-lifecycle` leaves with the same request the Lobby button sends (`DELETE /participants/me`).
+- **Leave in a round goes through the API** – the criteria, status and deck screens now have a Leave button (`data-testid="round-leave-button"`, contract §10.2 #15, QC B5), but `10-round-lifecycle` still leaves with `DELETE /participants/me`. Add a scenario that clicks the button and confirms the dialog (Guest, Host with transfer, lone Host).
 - **Intermittent: Submit stays on the form (QC B2)** – the person who just pressed Submit could end on `/room/:code/criteria?edit=true` showing "Submitted" instead of moving to the status screen. The FE now finishes that navigation once recovery settles. The scenarios still retry twice; if a run is reported as _flaky_ with this symptom after the fix, reopen B2. The failure message names the participant and lists the pages they went through.
