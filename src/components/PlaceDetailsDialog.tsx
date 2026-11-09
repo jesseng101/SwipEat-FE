@@ -1,0 +1,267 @@
+import { useEffect, useId, useRef } from 'react';
+
+import type { PlaceCardData } from './PlaceCard';
+import { formatDistance, formatPriceLevel, formatRating, formatTag } from '../lib/place-format';
+
+export interface PlaceDetailsDialogProps {
+  place: PlaceCardData;
+  isOpen: boolean;
+  onClose: () => void;
+  triggerRef?: React.RefObject<HTMLElement | null>;
+}
+
+export function PlaceDetailsDialog({
+  place,
+  isOpen,
+  onClose,
+  triggerRef,
+}: PlaceDetailsDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+
+  const distance = place.distanceKm ?? place.estimatedDistance;
+  const imageUrl = place.photoUrl || place.image;
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const dialog = dialogRef.current;
+    const trigger = triggerRef?.current ?? (document.activeElement as HTMLElement | null);
+
+    if (dialog) {
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute('open', '');
+      }
+    }
+
+    closeButtonRef.current?.focus();
+
+    return () => {
+      if (dialog) {
+        if (typeof dialog.close === 'function') {
+          dialog.close();
+        } else {
+          dialog.removeAttribute('open');
+        }
+      }
+      if (trigger && typeof trigger.focus === 'function' && trigger.isConnected) {
+        trigger.focus();
+      }
+    };
+  }, [isOpen, triggerRef]);
+
+  if (!isOpen) return null;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      aria-modal="true"
+      data-testid="place-details-modal"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) {
+          onClose();
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          onClose();
+          return;
+        }
+        if (event.key !== 'Tab') return;
+
+        const controls = [
+          ...event.currentTarget.querySelectorAll<HTMLElement>(
+            'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+          ),
+        ].filter((e) => !e.hasAttribute('disabled') && !e.getAttribute('aria-hidden'));
+
+        const first = controls[0];
+        const last = controls.at(-1);
+
+        if (!first || !last) {
+          event.preventDefault();
+          event.currentTarget.focus();
+        } else if (
+          event.shiftKey &&
+          (document.activeElement === first || document.activeElement === event.currentTarget)
+        ) {
+          event.preventDefault();
+          last.focus();
+        } else if (
+          !event.shiftKey &&
+          (document.activeElement === last || document.activeElement === event.currentTarget)
+        ) {
+          event.preventDefault();
+          first.focus();
+        }
+      }}
+      className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-3xl border border-line bg-surface p-6 text-ink shadow-2xl backdrop:bg-black/40"
+    >
+      <div className="flex flex-col gap-5">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
+          <div className="min-w-0">
+            <h2
+              id={titleId}
+              data-testid="modal-place-name"
+              className="text-xl font-extrabold tracking-tight"
+            >
+              {place.name}
+            </h2>
+            <p className="mt-1 text-sm text-muted break-words">{place.address}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close details"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-brand-100 hover:text-ink focus-visible:outline-2 focus-visible:outline-brand-800"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Photo snapshot */}
+        <div className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl bg-stone-100">
+          {imageUrl ? (
+            <img src={imageUrl} alt={place.name} className="size-full object-cover" />
+          ) : (
+            <div
+              data-testid="modal-image-placeholder"
+              className="flex size-full flex-col items-center justify-center p-4 text-center text-stone-500"
+            >
+              <span className="text-sm font-medium">Photo not available</span>
+            </div>
+          )}
+        </div>
+
+        {/* Key Metrics Grid */}
+        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+          <div
+            data-testid="modal-place-distance"
+            className="flex flex-col rounded-xl border border-line bg-field p-3"
+          >
+            <span className="text-xs font-semibold text-muted">Estimated distance</span>
+            <span className="mt-1 font-bold text-ink">{formatDistance(distance)}</span>
+          </div>
+
+          <div
+            data-testid="modal-place-price"
+            className="flex flex-col rounded-xl border border-line bg-field p-3"
+          >
+            <span className="text-xs font-semibold text-muted">Price</span>
+            <span className="mt-1 font-bold text-ink">{formatPriceLevel(place.priceLevel)}</span>
+          </div>
+
+          <div
+            data-testid="modal-place-rating"
+            className="col-span-2 flex flex-col rounded-xl border border-line bg-field p-3 sm:col-span-1"
+          >
+            <span className="text-xs font-semibold text-muted">Rating</span>
+            <span className="mt-1 font-bold text-ink">{formatRating(place.rating)}</span>
+          </div>
+        </div>
+
+        {/* Menu Preview */}
+        <div
+          data-testid="modal-place-menu-preview"
+          className="rounded-2xl border border-line bg-brand-50/50 p-4"
+        >
+          <h3 className="text-xs font-bold uppercase tracking-wider text-muted">Menu Preview</h3>
+          <p className="mt-2 text-sm leading-relaxed text-ink break-words">
+            {place.menuPreview || 'Not available'}
+          </p>
+          {place.menuUrl && (
+            <div className="mt-3">
+              <a
+                href={place.menuUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="place-menu-url"
+                className="inline-flex items-center text-sm font-semibold text-brand-800 underline hover:text-brand-700"
+              >
+                View online menu ↗
+              </a>
+            </div>
+          )}
+        </div>
+
+        {/* Cuisines */}
+        {place.cuisineTags && place.cuisineTags.length > 0 && (
+          <div data-testid="modal-place-cuisines" className="space-y-1.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-muted">Cuisine</h3>
+            <div className="flex flex-wrap gap-1.5">
+              {place.cuisineTags.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-full bg-brand-100 px-3 py-1 text-xs font-semibold text-brand-800"
+                >
+                  {formatTag(tag)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Dietary Support */}
+        {place.dietarySupportTags && place.dietarySupportTags.length > 0 && (
+          <div data-testid="modal-place-dietary" className="space-y-1.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-muted">
+              Dietary Support
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {place.dietarySupportTags.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-ok-600"
+                >
+                  {formatTag(tag)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Allergen Accommodations */}
+        {place.allergenAccommodationTags && place.allergenAccommodationTags.length > 0 && (
+          <div data-testid="modal-place-allergens" className="space-y-1.5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-muted">
+              Allergen Accommodations
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {place.allergenAccommodationTags.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-full bg-accent-100 px-3 py-1 text-xs font-semibold text-accent-700"
+                >
+                  {formatTag(tag)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Footer */}
+        <div className="border-t border-line pt-4">
+          <button
+            type="button"
+            ref={closeButtonRef}
+            onClick={onClose}
+            data-testid="close-details-button"
+            className="w-full min-h-12 rounded-xl border border-line bg-brand-500 px-4 py-3 text-sm font-bold text-on-brand shadow-sm hover:bg-brand-400 focus-visible:outline-2 focus-visible:outline-brand-800"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
