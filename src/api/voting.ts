@@ -1,0 +1,75 @@
+import { z } from 'zod';
+
+import { ApiError, apiRequest } from './client';
+import type { ParticipantVoteStatusDto, VotingEntryDto, VotingPlaceSnapshotDto } from './types';
+import { roomCodeSchema } from '../lib/validation';
+
+export const participantVoteStatusSchema = z.object({
+  participantId: z.string().min(1),
+  displayName: z.string().min(1),
+  isHost: z.boolean(),
+  status: z.enum(['PENDING', 'SUBMITTED']),
+}) satisfies z.ZodType<ParticipantVoteStatusDto>;
+
+export const votingRosterSchema = z.array(participantVoteStatusSchema);
+
+export const votingPlaceSnapshotSchema = z.object({
+  placeId: z.string().min(1),
+  rank: z.number().int().positive(),
+  name: z.string().min(1),
+  photoUrl: z.string(),
+  image: z.string(),
+  menuPreview: z.string(),
+  address: z.string(),
+  priceLevel: z.enum(['BUDGET', 'MODERATE', 'PREMIUM']).nullable(),
+  rating: z.number().nullable(),
+  distanceKm: z.number(),
+  estimatedDistance: z.number(),
+}) satisfies z.ZodType<VotingPlaceSnapshotDto>;
+
+export const votingEntrySchema = z.object({
+  deckId: z.string().min(1),
+  deckVersion: z.number().int().positive(),
+  places: z.array(votingPlaceSnapshotSchema),
+  myStatus: z.enum(['PENDING', 'SUBMITTED']),
+  status: z.enum(['PENDING', 'SUBMITTED']),
+  roster: votingRosterSchema,
+}) satisfies z.ZodType<VotingEntryDto>;
+
+function roomVotingPath(roomCode: string): string {
+  const parsed = roomCodeSchema.safeParse(roomCode.trim().toUpperCase());
+  if (!parsed.success) {
+    throw new ApiError('INVALID_ROOM_CODE', 'Room code must be 6 letters or digits.', 400);
+  }
+  return `/rooms/${encodeURIComponent(parsed.data)}/voting`;
+}
+
+/**
+ * T04 / T06 / T15: Fetches initial voting entry data including snapshot places and roster.
+ */
+export function getVotingEntry(
+  roomCode: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<VotingEntryDto> {
+  return apiRequest<VotingEntryDto>(roomVotingPath(roomCode), {
+    token,
+    signal,
+    schema: votingEntrySchema,
+  });
+}
+
+/**
+ * T06 / T15: Fetches latest voting roster status for all round participants.
+ */
+export function getVotingStatus(
+  roomCode: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<ParticipantVoteStatusDto[]> {
+  return apiRequest<ParticipantVoteStatusDto[]>(`${roomVotingPath(roomCode)}/status`, {
+    token,
+    signal,
+    schema: votingRosterSchema,
+  });
+}

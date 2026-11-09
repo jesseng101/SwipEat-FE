@@ -350,3 +350,7 @@ export interface VotingEntryDto {
   status: VotingParticipantStatus;
   roster: ParticipantVoteStatusDto[];
 }
+
+export interface VoteStatusChangedPayload {
+  roster: ParticipantVoteStatusDto[];
+}
