@@ -51,3 +51,4 @@ export function formatTag(tag: string): string {
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ');
 }
+
