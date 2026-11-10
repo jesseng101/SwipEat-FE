@@ -21,6 +21,7 @@ export const radiusKmSchema = z.union([
   z.literal(15),
 ]);
 export const budgetSchema = z.enum(['NO_PREFERENCE', 'BUDGET', 'MODERATE', 'PREMIUM']);
+export const priceLevelSchema = z.enum(['BUDGET', 'MODERATE', 'PREMIUM']);
 export const cuisineSchema = z.enum([
   'VIETNAMESE',
   'CHINESE',

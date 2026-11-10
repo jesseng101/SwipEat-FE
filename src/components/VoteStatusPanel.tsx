@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import type { ParticipantVoteStatusDto } from '../api/types';
 
@@ -23,8 +23,15 @@ export function VoteStatusPanel({
 }: VoteStatusPanelProps) {
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const isDrawerOpen = controlledIsOpen !== undefined ? controlledIsOpen : internalIsOpen;
+
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Dynamic IDs using useId() to prevent collisions
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
+  const drawerId = `${baseId}-drawer`;
 
   const submittedCount = roster.filter((p) => p.status === 'SUBMITTED').length;
   const totalCount = roster.length;
@@ -36,11 +43,45 @@ export function VoteStatusPanel({
     onOpenChange?.(open);
   };
 
+  // Real modal management using native <dialog> + showModal()
   useEffect(() => {
-    if (variant === 'drawer' && isDrawerOpen) {
+    if (variant !== 'drawer') return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (isDrawerOpen) {
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute('open', '');
+      }
       closeButtonRef.current?.focus();
+    } else {
+      if (typeof dialog.close === 'function') {
+        dialog.close();
+      } else {
+        dialog.removeAttribute('open');
+      }
     }
   }, [variant, isDrawerOpen]);
+
+  // Track status changes for screen reader announcement (FR-38, NFR-11)
+  const [lastAnnouncement, setLastAnnouncement] = useState('');
+  const prevSubmittedCountRef = useRef(submittedCount);
+
+  useEffect(() => {
+    if (prevSubmittedCountRef.current !== submittedCount) {
+      prevSubmittedCountRef.current = submittedCount;
+      setLastAnnouncement(
+        `${submittedCount} of ${totalCount} participants have submitted their vote.`,
+      );
+    }
+  }, [submittedCount, totalCount]);
+
+  const handleCloseDrawer = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
 
   const rosterList = (
     <ul
@@ -58,9 +99,11 @@ export function VoteStatusPanel({
             data-testid={`roster-item-${p.participantId}`}
             className="flex items-center justify-between gap-3 py-3"
           >
-            {/* Participant Name & Badges */}
+            {/* Participant Name with tooltip for truncated long nicknames */}
             <div className="flex min-w-0 items-center gap-2">
-              <span className="font-semibold text-ink break-words truncate">{p.displayName}</span>
+              <span title={p.displayName} className="font-semibold text-ink truncate">
+                {p.displayName}
+              </span>
               {p.isHost && (
                 <span
                   data-testid={`badge-host-${p.participantId}`}
@@ -110,11 +153,16 @@ export function VoteStatusPanel({
     return (
       <section
         data-testid="vote-status-panel"
-        aria-labelledby="vote-status-panel-title"
+        aria-labelledby={titleId}
         className={`rounded-2xl border border-line bg-surface p-4 text-ink shadow-xs ${className}`}
       >
+        {/* Screen reader live announcement for status changes (FR-38, NFR-11) */}
+        <div aria-live="polite" className="sr-only">
+          {lastAnnouncement}
+        </div>
+
         <div className="flex items-center justify-between border-b border-line pb-3">
-          <h3 id="vote-status-panel-title" className="text-sm font-extrabold text-ink">
+          <h3 id={titleId} className="text-sm font-extrabold text-ink">
             {title}
           </h3>
           <span data-testid="vote-status-summary" className="text-xs font-bold text-brand-800">
@@ -126,9 +174,14 @@ export function VoteStatusPanel({
     );
   }
 
-  // Drawer / Floating Trigger variant (WF-06)
+  // Drawer / Floating Trigger variant (WF-06) as a true modal dialog
   return (
     <div className={`relative ${className}`}>
+      {/* Screen reader live announcement for status changes */}
+      <div aria-live="polite" className="sr-only">
+        {lastAnnouncement}
+      </div>
+
       {/* Trigger Button reachable from Swipe/Review screens */}
       <button
         type="button"
@@ -136,7 +189,7 @@ export function VoteStatusPanel({
         onClick={() => setOpen(!isDrawerOpen)}
         data-testid="vote-status-drawer-trigger"
         aria-expanded={isDrawerOpen}
-        aria-controls="group-vote-status-drawer"
+        aria-controls={drawerId}
         className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-bold text-ink shadow-xs hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-800"
       >
         <span>Group Votes</span>
@@ -148,32 +201,34 @@ export function VoteStatusPanel({
         </span>
       </button>
 
-      {/* Slide-out / Bottom Drawer Modal */}
+      {/* Slide-out / Bottom Drawer Modal using native <dialog> */}
       {isDrawerOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="drawer-title"
-          id="group-vote-status-drawer"
+        <dialog
+          ref={dialogRef}
+          aria-labelledby={titleId}
+          id={drawerId}
           data-testid="vote-status-drawer"
+          onCancel={(e) => {
+            e.preventDefault();
+            handleCloseDrawer();
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
-              setOpen(false);
-              triggerRef.current?.focus();
+              e.preventDefault();
+              handleCloseDrawer();
             }
           }}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center"
           onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setOpen(false);
-              triggerRef.current?.focus();
+            if (e.target === dialogRef.current) {
+              handleCloseDrawer();
             }
           }}
+          className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-3xl border border-line bg-surface p-5 text-ink shadow-2xl backdrop:bg-black/40"
         >
-          <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-5 text-ink shadow-2xl animate-in fade-in-0 zoom-in-95">
+          <div className="flex flex-col">
             <div className="flex items-center justify-between border-b border-line pb-3">
               <div>
-                <h3 id="drawer-title" className="text-base font-extrabold">
+                <h3 id={titleId} className="text-base font-extrabold">
                   {title}
                 </h3>
                 <p data-testid="drawer-summary" className="text-xs text-muted">
@@ -183,10 +238,7 @@ export function VoteStatusPanel({
               <button
                 type="button"
                 ref={closeButtonRef}
-                onClick={() => {
-                  setOpen(false);
-                  triggerRef.current?.focus();
-                }}
+                onClick={handleCloseDrawer}
                 data-testid="vote-status-drawer-close"
                 aria-label="Close group votes"
                 className="flex size-8 items-center justify-center rounded-full text-muted hover:bg-brand-100 hover:text-ink focus-visible:outline-2 focus-visible:outline-brand-800"
@@ -197,7 +249,7 @@ export function VoteStatusPanel({
 
             <div className="mt-3 max-h-80 overflow-y-auto">{rosterList}</div>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );
