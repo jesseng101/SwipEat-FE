@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ApiError, apiRequest } from './client';
+import { priceLevelSchema } from './context-schemas';
 import type { ParticipantVoteStatusDto, VotingEntryDto, VotingPlaceSnapshotDto } from './types';
 import { roomCodeSchema } from '../lib/validation';
 
@@ -21,7 +22,7 @@ export const votingPlaceSnapshotSchema = z.object({
   image: z.string(),
   menuPreview: z.string(),
   address: z.string(),
-  priceLevel: z.enum(['BUDGET', 'MODERATE', 'PREMIUM']).nullable(),
+  priceLevel: priceLevelSchema.nullable(),
   rating: z.number().nullable(),
   distanceKm: z.number(),
   estimatedDistance: z.number(),

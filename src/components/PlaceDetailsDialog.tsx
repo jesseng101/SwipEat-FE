@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 
 import type { PlaceCardData } from './PlaceCard';
 import { formatDistance, formatPriceLevel, formatRating, formatTag } from '../lib/place-format';
+import { useImageFallback } from '../lib/use-image-fallback';
 
 export interface PlaceDetailsDialogProps {
   place: PlaceCardData;
@@ -22,6 +23,9 @@ export function PlaceDetailsDialog({
 
   const distance = place.distanceKm ?? place.estimatedDistance;
   const imageUrl = place.photoUrl || place.image;
+
+  // Reuse 3s fallback & error logic in dialog (BR-29, FR-37, VE-21)
+  const { showPlaceholder, handleImageLoad, handleImageError } = useImageFallback(imageUrl, 3000);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -59,49 +63,20 @@ export function PlaceDetailsDialog({
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      aria-modal="true"
       data-testid="place-details-modal"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
       }}
-      onClick={(e) => {
-        if (e.target === dialogRef.current) {
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
           onClose();
         }
       }}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
+      onClick={(e) => {
+        if (e.target === dialogRef.current) {
           onClose();
-          return;
-        }
-        if (event.key !== 'Tab') return;
-
-        const controls = [
-          ...event.currentTarget.querySelectorAll<HTMLElement>(
-            'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-          ),
-        ].filter((e) => !e.hasAttribute('disabled') && !e.getAttribute('aria-hidden'));
-
-        const first = controls[0];
-        const last = controls.at(-1);
-
-        if (!first || !last) {
-          event.preventDefault();
-          event.currentTarget.focus();
-        } else if (
-          event.shiftKey &&
-          (document.activeElement === first || document.activeElement === event.currentTarget)
-        ) {
-          event.preventDefault();
-          last.focus();
-        } else if (
-          !event.shiftKey &&
-          (document.activeElement === last || document.activeElement === event.currentTarget)
-        ) {
-          event.preventDefault();
-          first.focus();
         }
       }}
       className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-3xl border border-line bg-surface p-6 text-ink shadow-2xl backdrop:bg-black/40"
@@ -129,17 +104,29 @@ export function PlaceDetailsDialog({
           </button>
         </div>
 
-        {/* Photo snapshot */}
+        {/* Photo snapshot with error & timeout fallback (BR-29, FR-37, VE-21) */}
         <div className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl bg-stone-100">
-          {imageUrl ? (
-            <img src={imageUrl} alt={place.name} className="size-full object-cover" />
-          ) : (
+          {showPlaceholder ? (
             <div
               data-testid="modal-image-placeholder"
               className="flex size-full flex-col items-center justify-center p-4 text-center text-stone-500"
             >
-              <span className="text-sm font-medium">Photo not available</span>
+              <img
+                src="data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2378716c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E"
+                alt={`Photo not available for ${place.name}`}
+                className="size-12 opacity-50"
+              />
+              <span className="mt-2 text-xs font-semibold text-stone-500">Photo not available</span>
             </div>
+          ) : (
+            <img
+              src={imageUrl}
+              alt={place.name}
+              data-testid="modal-place-image"
+              onLoad={handleImageLoad}
+              onError={handleImageError}
+              className="size-full object-cover"
+            />
           )}
         </div>
 
@@ -194,7 +181,7 @@ export function PlaceDetailsDialog({
           )}
         </div>
 
-        {/* Cuisines */}
+        {/* Cuisines (only displayed if provided by deck/entry) */}
         {place.cuisineTags && place.cuisineTags.length > 0 && (
           <div data-testid="modal-place-cuisines" className="space-y-1.5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-muted">Cuisine</h3>
@@ -211,7 +198,7 @@ export function PlaceDetailsDialog({
           </div>
         )}
 
-        {/* Dietary Support */}
+        {/* Dietary Support (only displayed if provided) */}
         {place.dietarySupportTags && place.dietarySupportTags.length > 0 && (
           <div data-testid="modal-place-dietary" className="space-y-1.5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-muted">
@@ -230,7 +217,7 @@ export function PlaceDetailsDialog({
           </div>
         )}
 
-        {/* Allergen Accommodations */}
+        {/* Allergen Accommodations (only displayed if provided) */}
         {place.allergenAccommodationTags && place.allergenAccommodationTags.length > 0 && (
           <div data-testid="modal-place-allergens" className="space-y-1.5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-muted">

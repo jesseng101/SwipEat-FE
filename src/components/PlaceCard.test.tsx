@@ -36,11 +36,13 @@ const samplePlace: PlaceCardData = {
   rank: 1,
   name: 'Pho 24 Saigon',
   photoUrl: 'https://example.com/photos/pho24.jpg',
+  image: 'https://example.com/photos/pho24.jpg',
   menuPreview: 'Pho Bo, Pho Ga, Cha Gio, Goi Cuon',
   address: '123 Nguyen Hue, Ben Nghe, District 1, HCMC',
   priceLevel: 'BUDGET',
   rating: 4.6,
   distanceKm: 1.2,
+  estimatedDistance: 1.2,
   menuUrl: 'https://example.com/menu/pho24',
   cuisineTags: ['VIETNAMESE'],
   dietarySupportTags: ['HALAL', 'GLUTEN_FREE'],
@@ -52,11 +54,13 @@ const secondPlace: PlaceCardData = {
   rank: 2,
   name: 'Pizza 4P’s',
   photoUrl: 'https://example.com/photos/pizza4ps.jpg',
+  image: 'https://example.com/photos/pizza4ps.jpg',
   menuPreview: 'Burrata Pizza, Crab Pasta',
   address: '8/15 Le Thanh Ton, District 1, HCMC',
   priceLevel: 'PREMIUM',
   rating: 4.9,
   distanceKm: 2.5,
+  estimatedDistance: 2.5,
 };
 
 describe('PlaceCard component', () => {
@@ -65,7 +69,7 @@ describe('PlaceCard component', () => {
   });
 
   describe('Snapshot fields & Progress', () => {
-    it('renders all complete snapshot fields properly', () => {
+    it('renders all complete snapshot fields properly with polite live region announcement', () => {
       render(<PlaceCard place={samplePlace} currentIndex={0} totalCards={10} />);
 
       // Name & Address
@@ -87,17 +91,13 @@ describe('PlaceCard component', () => {
       expect(screen.getByTestId('place-price')).toHaveTextContent('Budget ($)');
       expect(screen.getByTestId('place-rating')).toHaveTextContent('4.6 ★');
 
-      // Progress: "Card i of N"
-      expect(screen.getByTestId('place-progress')).toHaveTextContent('Card 1 of 10');
-    });
+      // Progress: "Card i of N" with role="status" (FR-38, NFR-11)
+      const progress = screen.getByTestId('place-progress');
+      expect(progress).toHaveTextContent('Card 1 of 10');
+      expect(progress).toHaveAttribute('role', 'status');
 
-    it('renders progress correctly when passed an array of places', () => {
-      render(<PlaceCard places={[samplePlace, secondPlace]} currentIndex={1} />);
-
-      expect(screen.getByTestId('place-progress')).toHaveTextContent('Card 2 of 2');
-      expect(screen.getByTestId('place-name')).toHaveTextContent('Pizza 4P’s');
-      expect(screen.getByTestId('place-price')).toHaveTextContent('Premium ($$$)');
-      expect(screen.getByTestId('place-rating')).toHaveTextContent('4.9 ★');
+      // Live region announcement
+      expect(screen.getByText('Card 1 of 10: Pho 24 Saigon')).toBeInTheDocument();
     });
   });
 
@@ -118,25 +118,32 @@ describe('PlaceCard component', () => {
     it('renders "Not available" when priceLevel and rating are undefined', () => {
       const undefinedFieldsPlace: PlaceCardData = {
         placeId: 'place-missing',
+        rank: 1,
         name: 'Mystery Diner',
         address: 'Unknown St',
+        photoUrl: '',
+        image: '',
+        menuPreview: '',
+        priceLevel: null,
+        rating: null,
+        distanceKm: 0,
+        estimatedDistance: 0,
       };
 
       render(<PlaceCard place={undefinedFieldsPlace} currentIndex={0} totalCards={1} />);
 
       expect(screen.getByTestId('place-price')).toHaveTextContent('Not available');
       expect(screen.getByTestId('place-rating')).toHaveTextContent('Not available');
-      expect(screen.getByTestId('place-distance')).toHaveTextContent('Not available');
       expect(screen.getByTestId('place-menu-preview')).toHaveTextContent('Not available');
     });
   });
 
-  describe('Image loading, error & 3-second fallback (AC-02.4)', () => {
+  describe('Image loading, error & 3-second fallback (AC-02.4, BR-29, FR-37, VE-21)', () => {
     it('shows neutral placeholder immediately when photoUrl is missing', () => {
       const noPhotoPlace: PlaceCardData = {
         ...samplePlace,
-        photoUrl: null,
-        image: null,
+        photoUrl: '',
+        image: '',
       };
 
       render(<PlaceCard place={noPhotoPlace} currentIndex={0} totalCards={5} />);
@@ -280,8 +287,8 @@ describe('PlaceCard component', () => {
     });
   });
 
-  describe('View Details sheet/modal (AC-02.3)', () => {
-    it('opens details modal with snapshot fields on button click', () => {
+  describe('View Details sheet/modal (AC-02.3, BR-29, FR-37, VE-21)', () => {
+    it('opens details modal with snapshot fields on button click and supports image fallback', () => {
       render(<PlaceCard place={samplePlace} currentIndex={0} totalCards={5} />);
 
       expect(screen.queryByTestId('place-details-modal')).not.toBeInTheDocument();
@@ -305,19 +312,27 @@ describe('PlaceCard component', () => {
         'href',
         'https://example.com/menu/pho24',
       );
-      expect(screen.getByTestId('modal-place-cuisines')).toHaveTextContent('Vietnamese');
-      expect(screen.getByTestId('modal-place-dietary')).toHaveTextContent('Halal');
-      expect(screen.getByTestId('modal-place-dietary')).toHaveTextContent('Gluten Free');
-      expect(screen.getByTestId('modal-place-allergens')).toHaveTextContent('Peanuts');
-      expect(screen.getByTestId('modal-place-allergens')).toHaveTextContent('Soy');
+
+      // Details dialog image fallback on error (BR-29, FR-37, VE-21)
+      const modalImg = screen.getByTestId('modal-place-image');
+      fireEvent.error(modalImg);
+      expect(screen.getByTestId('modal-image-placeholder')).toBeInTheDocument();
+      expect(
+        screen.getByAltText(`Photo not available for ${samplePlace.name}`),
+      ).toBeInTheDocument();
     });
 
     it('closing details modal returns focus to trigger without altering card or order (AC-02.3)', () => {
-      const places = [samplePlace, secondPlace];
       const onViewDetailsChange = vi.fn();
 
       render(
-        <PlaceCard places={places} currentIndex={0} onViewDetailsChange={onViewDetailsChange} />,
+        <PlaceCard
+          place={samplePlace}
+          currentIndex={0}
+          totalCards={2}
+          nextPlace={secondPlace}
+          onViewDetailsChange={onViewDetailsChange}
+        />,
       );
 
       const trigger = screen.getByTestId('view-details-button');

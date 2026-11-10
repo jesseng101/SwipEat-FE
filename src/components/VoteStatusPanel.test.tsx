@@ -122,7 +122,7 @@ describe('VoteStatusPanel (WF-06 Group Vote Status)', () => {
   });
 
   describe('Live update handling', () => {
-    it('reflects updated roster state when prop updates', () => {
+    it('reflects updated roster state when prop updates and announces via aria-live', () => {
       const { rerender } = render(<VoteStatusPanel roster={mockRoster} variant="inline" />);
 
       expect(screen.getByTestId('status-p-2')).toHaveTextContent('Pending');
@@ -137,6 +137,11 @@ describe('VoteStatusPanel (WF-06 Group Vote Status)', () => {
 
       expect(screen.getByTestId('status-p-2')).toHaveTextContent('Submitted');
       expect(screen.getByTestId('vote-status-summary')).toHaveTextContent('3 of 3 submitted');
+      expect(
+        screen.getByText('3 of 3 participants have submitted their vote.', {
+          selector: '.sr-only',
+        }),
+      ).toBeInTheDocument();
     });
   });
 });
