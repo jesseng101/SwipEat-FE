@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import * as ballotDraftLib from '../lib/ballot-draft';
 import { VotingErrorState } from './VotingErrorState';
 
 describe('VotingErrorState (WF-04)', () => {
@@ -10,8 +9,9 @@ describe('VotingErrorState (WF-04)', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders timed-out view with Return to Lobby and no Retry button', () => {
+  it('renders timed-out view with Check submission status and Retry submission (FR-26, VE-26, AC-09.4)', () => {
     const onRetry = vi.fn();
+    const onCheckStatus = vi.fn();
     const onBackToLobby = vi.fn();
 
     render(
@@ -20,18 +20,30 @@ describe('VotingErrorState (WF-04)', () => {
           kind="timed-out"
           roomCode="AB12CD"
           onRetry={onRetry}
+          onCheckStatus={onCheckStatus}
           onBackToLobby={onBackToLobby}
         />
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Voting Timed Out')).toBeInTheDocument();
+    expect(screen.getByText('Submission Timed Out')).toBeInTheDocument();
     expect(
-      screen.getByText('Voting time has expired. This voting round has ended.'),
+      screen.getByText(
+        'Submission timed out without server confirmation. Your choices are saved. Please check status or retry.',
+      ),
     ).toBeInTheDocument();
 
-    // No retry button should be offered
-    expect(screen.queryByTestId('voting-retry-button')).not.toBeInTheDocument();
+    // Check submission status button
+    const checkBtn = screen.getByTestId('voting-check-status-button');
+    expect(checkBtn).toHaveTextContent('Check submission status');
+    fireEvent.click(checkBtn);
+    expect(onCheckStatus).toHaveBeenCalledTimes(1);
+
+    // Retry submission button is offered (FR-26, AC-09.4)
+    const retryBtn = screen.getByTestId('voting-retry-button');
+    expect(retryBtn).toHaveTextContent('Retry submission');
+    fireEvent.click(retryBtn);
+    expect(onRetry).toHaveBeenCalledTimes(1);
 
     // Return to Lobby button is present
     const backLobbyBtn = screen.getByTestId('voting-back-to-lobby-button');
@@ -39,7 +51,7 @@ describe('VotingErrorState (WF-04)', () => {
     expect(onBackToLobby).toHaveBeenCalledTimes(1);
   });
 
-  it('renders rejected view with Retry button', () => {
+  it('renders rejected view with Retry button and safe message', () => {
     const onRetry = vi.fn();
 
     render(
@@ -59,40 +71,54 @@ describe('VotingErrorState (WF-04)', () => {
     ).toBeInTheDocument();
 
     const retryBtn = screen.getByTestId('voting-retry-button');
+    expect(retryBtn).toHaveTextContent('Try again');
     fireEvent.click(retryBtn);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it('renders conflict view with Retry button', () => {
+  it('renders conflict view showing vote already recorded with NO retry-to-overwrite button (FR-25, VE-17)', () => {
     const onRetry = vi.fn();
+    const onCheckStatus = vi.fn();
+    const onBackToLobby = vi.fn();
 
     render(
       <MemoryRouter>
-        <VotingErrorState kind="conflict" roomCode="AB12CD" onRetry={onRetry} />
+        <VotingErrorState
+          kind="conflict"
+          roomCode="AB12CD"
+          onRetry={onRetry}
+          onCheckStatus={onCheckStatus}
+          onBackToLobby={onBackToLobby}
+        />
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Voting Conflict')).toBeInTheDocument();
+    expect(screen.getByText('Vote Already Recorded')).toBeInTheDocument();
     expect(
-      screen.getByText('Your voting state was out of sync with the room. Please try again.'),
+      screen.getByText(
+        'Your vote has already been submitted and recorded for this round. Choices are locked and cannot be overwritten.',
+      ),
     ).toBeInTheDocument();
 
-    const retryBtn = screen.getByTestId('voting-retry-button');
-    fireEvent.click(retryBtn);
-    expect(onRetry).toHaveBeenCalledTimes(1);
+    // MUST NOT offer retry button (cannot overwrite submitted ballot)
+    expect(screen.queryByTestId('voting-retry-button')).not.toBeInTheDocument();
+
+    // Offers Check submission status / view results
+    const checkBtn = screen.getByTestId('voting-check-status-button');
+    fireEvent.click(checkBtn);
+    expect(onCheckStatus).toHaveBeenCalledTimes(1);
+
+    const backLobbyBtn = screen.getByTestId('voting-back-to-lobby-button');
+    fireEvent.click(backLobbyBtn);
+    expect(onBackToLobby).toHaveBeenCalledTimes(1);
   });
 
-  it('terminal view clears ballot draft (T10) and shows safe non-sensitive message (FR-34)', () => {
-    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
-
+  it('terminal view shows safe non-sensitive message (FR-34) and is a pure presentational component', () => {
     render(
       <MemoryRouter>
         <VotingErrorState kind="terminal" roomCode="AB12CD" errorCode="ROOM_CLOSED" />
       </MemoryRouter>,
     );
-
-    // Clears draft immediately on mount
-    expect(clearDraftSpy).toHaveBeenCalledWith('AB12CD');
 
     // Safe, non-sensitive message (no stack traces)
     expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();

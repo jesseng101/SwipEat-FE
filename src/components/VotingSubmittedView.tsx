@@ -10,13 +10,14 @@ export interface VotingSubmittedViewProps {
 }
 
 /**
- * WF-03: Submitted / Waiting for Results
- * Locked screen: choices cannot be edited; Undo is disabled (AC-04.3).
+ * WF-03: Submitted / Waiting for Results (FR-27, D-10).
+ * Locked screen: choices cannot be edited; Undo is unavailable (AC-04.3).
  * Hand-off point to EPIC 4 with embedded Group Vote Status panel (T15).
  */
 export function VotingSubmittedView({
   roster,
   myParticipantId,
+  onBackToLobby,
   className = '',
 }: VotingSubmittedViewProps) {
   const submittedCount = roster.filter((p) => p.status === 'SUBMITTED').length;
@@ -43,11 +44,11 @@ export function VotingSubmittedView({
           data-testid="voting-submitted-title"
           className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl"
         >
-          Votes Submitted!
+          Submitted / Waiting for Results
         </h1>
 
         <p className="text-sm leading-relaxed text-muted">
-          Your preferences have been securely recorded. Your individual votes remain private to you.
+          Your votes have been submitted. Individual choices remain private.
         </p>
 
         {/* Status / Epic 4 Hand-off Notice */}
@@ -57,25 +58,32 @@ export function VotingSubmittedView({
           className="rounded-2xl border border-line bg-brand-50 p-4 text-sm font-medium text-brand-800"
         >
           {isEveryoneDone
-            ? 'Everyone has voted! Preparing group results…'
+            ? 'All participants have submitted! Waiting for group results…'
             : `Waiting for the rest of the group (${submittedCount} of ${totalCount} submitted)… Results will appear once everyone finishes.`}
         </div>
 
-        {/* Locked Undo/Edit Control (AC-04.3) */}
-        <div className="pt-2">
-          <button
-            type="button"
-            disabled
-            data-testid="undo-vote-button"
-            aria-disabled="true"
-            className="w-full min-h-12 cursor-not-allowed rounded-xl border border-line bg-field px-4 py-3 text-sm font-semibold text-muted opacity-60"
-          >
-            Undo vote (Locked)
-          </button>
-          <p className="mt-1.5 text-xs text-muted">
-            Submitted votes are final and cannot be edited or undone.
-          </p>
+        {/* Locked Choices Indicator (AC-04.3) */}
+        <div
+          data-testid="voting-locked-indicator"
+          className="flex items-center justify-center gap-2 rounded-xl border border-line bg-field/60 px-4 py-3 text-sm font-semibold text-muted"
+        >
+          <span aria-hidden="true">🔒</span>
+          <span>Votes locked — choices cannot be edited</span>
         </div>
+
+        {/* Return to Lobby action */}
+        {onBackToLobby && (
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={onBackToLobby}
+              data-testid="voting-submitted-back-lobby"
+              className="min-h-12 w-full rounded-xl border border-line bg-surface px-4 py-3 text-sm font-bold text-ink shadow-xs hover:bg-field focus-visible:outline-2 focus-visible:outline-brand-800"
+            >
+              Return to Lobby
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Embedded Group Vote Status Panel (T15 / WF-06) */}

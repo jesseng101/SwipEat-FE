@@ -1,7 +1,5 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 
-import { clearBallotDraft } from '../lib/ballot-draft';
 import { getErrorMessage } from '../lib/errors';
 
 export type VotingErrorKind =
@@ -12,15 +10,17 @@ export interface VotingErrorStateProps {
   roomCode?: string;
   errorCode?: string;
   onRetry?: () => void;
+  onCheckStatus?: () => void;
   onBackToLobby?: () => void;
   retrying?: boolean;
+  checkingStatus?: boolean;
   className?: string;
 }
 
 const titles: Record<VotingErrorKind, string> = {
-  'timed-out': 'Voting Timed Out',
+  'timed-out': 'Submission Timed Out',
   rejected: 'Submission Failed',
-  conflict: 'Voting Conflict',
+  conflict: 'Vote Already Recorded',
   terminal: 'Voting Session Ended',
   'upstream-deck': 'Unable to Load Places',
   'late-joiner': 'Round in Progress',
@@ -28,36 +28,32 @@ const titles: Record<VotingErrorKind, string> = {
 
 /**
  * WF-04: Error, terminal, upstream-deck and late-joiner states.
- * Guarantees safe, non-sensitive messages (FR-34) and draft clearing on terminal events (T10/T14).
+ * Guarantees safe, non-sensitive messages (FR-34), retry/check-status controls (FR-26, VE-26),
+ * and locked view for conflicts (FR-25, VE-17).
  */
 export function VotingErrorState({
   kind,
   roomCode,
   errorCode,
   onRetry,
+  onCheckStatus,
   onBackToLobby,
   retrying = false,
+  checkingStatus = false,
   className = '',
 }: VotingErrorStateProps) {
-  // On terminal error, immediately clear local ballot draft (T10 / T14)
-  useEffect(() => {
-    if (kind === 'terminal' && roomCode) {
-      clearBallotDraft(roomCode);
-    }
-  }, [kind, roomCode]);
-
   const title = titles[kind] || 'Voting Error';
 
   const getMessage = (): string => {
     switch (kind) {
       case 'timed-out':
-        return 'Voting time has expired. This voting round has ended.';
+        return 'Submission timed out without server confirmation. Your choices are saved. Please check status or retry.';
       case 'rejected':
         return errorCode
           ? getErrorMessage(errorCode)
           : 'Could not submit your vote. Please try again.';
       case 'conflict':
-        return 'Your voting state was out of sync with the room. Please try again.';
+        return 'Your vote has already been submitted and recorded for this round. Choices are locked and cannot be overwritten.';
       case 'terminal':
         if (errorCode) return getErrorMessage(errorCode);
         return 'This voting round is no longer active. All draft choices have been cleared.';
@@ -85,7 +81,7 @@ export function VotingErrorState({
           aria-hidden="true"
           className="mx-auto flex size-14 items-center justify-center rounded-full bg-amber-100 text-2xl text-amber-700"
         >
-          {kind === 'rejected' || kind === 'conflict' ? '!' : 'ℹ'}
+          {kind === 'rejected' ? '!' : 'ℹ'}
         </span>
 
         <h1 id="voting-error-title" className="text-2xl font-extrabold tracking-tight text-ink">
@@ -99,26 +95,47 @@ export function VotingErrorState({
 
       {/* Action Controls */}
       <div className="flex flex-col gap-3">
-        {/* Retry button: Only available on rejected and conflict states (never on timed-out or terminal) */}
-        {(kind === 'rejected' || kind === 'conflict') && onRetry && (
+        {/* Check submission status (for timed-out or conflict: FR-26, VE-26, VE-17) */}
+        {(kind === 'timed-out' || kind === 'conflict') && onCheckStatus && (
+          <button
+            type="button"
+            onClick={onCheckStatus}
+            disabled={checkingStatus}
+            data-testid="voting-check-status-button"
+            className="min-h-12 w-full rounded-xl bg-brand-500 px-4 py-3 font-bold text-on-brand shadow-xs hover:bg-brand-400 focus-visible:outline-2 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {checkingStatus ? 'Checking status…' : 'Check submission status'}
+          </button>
+        )}
+
+        {/* Retry button: Available on timed-out (FR-26) and rejected (never on conflict or terminal) */}
+        {(kind === 'rejected' || kind === 'timed-out') && onRetry && (
           <button
             type="button"
             onClick={onRetry}
             disabled={retrying}
             data-testid="voting-retry-button"
-            className="min-h-12 w-full rounded-xl border border-brand-800 bg-surface px-4 py-3 font-bold text-brand-800 shadow-xs hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className={`min-h-12 w-full rounded-xl border border-brand-800 px-4 py-3 font-bold shadow-xs focus-visible:outline-2 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50 ${
+              kind === 'rejected'
+                ? 'bg-brand-500 text-on-brand hover:bg-brand-400 border-transparent'
+                : 'bg-surface text-brand-800 hover:bg-brand-50'
+            }`}
           >
-            {retrying ? 'Retrying…' : 'Try again'}
+            {retrying ? 'Retrying…' : kind === 'timed-out' ? 'Retry submission' : 'Try again'}
           </button>
         )}
 
-        {/* Back to Lobby action (for timed-out, upstream-deck, late-joiner, or non-closing errors) */}
-        {!isTerminalOrRoomClosed && roomCode && (
+        {/* Back to Lobby action (for timed-out, upstream-deck, late-joiner, conflict, or non-closing errors) */}
+        {!isTerminalOrRoomClosed && roomCode && onBackToLobby && (
           <button
             type="button"
             onClick={onBackToLobby}
             data-testid="voting-back-to-lobby-button"
-            className="min-h-12 w-full rounded-xl bg-brand-500 px-4 py-3 font-bold text-on-brand shadow-xs hover:bg-brand-400 focus-visible:outline-2 focus-visible:outline-brand-800"
+            className={`min-h-12 w-full rounded-xl border border-line px-4 py-3 font-bold text-ink shadow-xs hover:bg-field focus-visible:outline-2 focus-visible:outline-brand-800 ${
+              kind === 'upstream-deck' || kind === 'late-joiner'
+                ? 'bg-brand-500 text-on-brand hover:bg-brand-400 border-transparent'
+                : 'bg-surface'
+            }`}
           >
             Return to Lobby
           </button>

@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ParticipantVoteStatusDto } from '../api/types';
 import { VotingSubmittedView } from './VotingSubmittedView';
@@ -20,24 +20,33 @@ const mockRoster: ParticipantVoteStatusDto[] = [
 ];
 
 describe('VotingSubmittedView (WF-03 Submitted / Waiting for Results)', () => {
-  it('renders locked view with Undo/edit disabled (AC-04.3)', () => {
-    render(<VotingSubmittedView roomCode="AB12CD" roster={mockRoster} myParticipantId="p-1" />);
+  it('renders locked view with spec title and non-editable indicator (AC-04.3, FR-27, D-10)', () => {
+    const onBackToLobby = vi.fn();
+    render(
+      <VotingSubmittedView
+        roomCode="AB12CD"
+        roster={mockRoster}
+        myParticipantId="p-1"
+        onBackToLobby={onBackToLobby}
+      />,
+    );
 
-    // Header & success state
-    expect(screen.getByTestId('voting-submitted-title')).toHaveTextContent('Votes Submitted!');
+    // Spec title (FR-27, D-10)
+    expect(screen.getByTestId('voting-submitted-title')).toHaveTextContent(
+      'Submitted / Waiting for Results',
+    );
 
-    // Check Undo button is explicitly disabled
-    const undoButton = screen.getByTestId('undo-vote-button');
-    expect(undoButton).toBeDisabled();
-    expect(undoButton).toHaveTextContent('Undo vote (Locked)');
+    // Locked indicator (AC-04.3)
+    const lockedIndicator = screen.getByTestId('voting-locked-indicator');
+    expect(lockedIndicator).toHaveTextContent('Votes locked — choices cannot be edited');
 
-    // Explanatory note
-    expect(
-      screen.getByText('Submitted votes are final and cannot be edited or undone.'),
-    ).toBeInTheDocument();
+    // Return to Lobby button
+    const backBtn = screen.getByTestId('voting-submitted-back-lobby');
+    fireEvent.click(backBtn);
+    expect(onBackToLobby).toHaveBeenCalledTimes(1);
   });
 
-  it('renders Epic 4 handoff waiting message when participants are still pending', () => {
+  it('renders waiting message when participants are still pending', () => {
     render(<VotingSubmittedView roomCode="AB12CD" roster={mockRoster} myParticipantId="p-1" />);
 
     const handoffStatus = screen.getByTestId('voting-handoff-status');
@@ -56,7 +65,9 @@ describe('VotingSubmittedView (WF-03 Submitted / Waiting for Results)', () => {
     );
 
     const handoffStatus = screen.getByTestId('voting-handoff-status');
-    expect(handoffStatus).toHaveTextContent('Everyone has voted! Preparing group results…');
+    expect(handoffStatus).toHaveTextContent(
+      'All participants have submitted! Waiting for group results…',
+    );
   });
 
   it('embeds Group Vote Status panel (T15)', () => {
