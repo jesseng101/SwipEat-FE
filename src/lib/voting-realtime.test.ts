@@ -102,6 +102,76 @@ describe('watchVoteStatus', () => {
     expect(votingApi.getVotingStatus).not.toHaveBeenCalled();
   });
 
+  it('reconciles roster on first connect when skipInitialConnect is false', async () => {
+    const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+    const mockSocket = {
+      connected: false,
+      on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        listeners[event] = listeners[event] || [];
+        listeners[event].push(fn);
+      }),
+      off: vi.fn(),
+    } as unknown as LobbySocket;
+
+    const serverRoster: ParticipantVoteStatusDto[] = [
+      {
+        participantId: 'p-1',
+        displayName: 'Host',
+        isHost: true,
+        status: 'SUBMITTED',
+      },
+    ];
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(serverRoster);
+
+    const onRoster = vi.fn();
+    watchVoteStatus({
+      socket: mockSocket,
+      roomCode: 'AB12CD',
+      token: 'mock-token',
+      skipInitialConnect: false,
+      onRoster,
+    });
+
+    // First connect (initial connection) with skipInitialConnect: false
+    await listeners['connect']?.[0]?.();
+    expect(votingApi.getVotingStatus).toHaveBeenCalledWith('AB12CD', 'mock-token');
+    expect(onRoster).toHaveBeenCalledWith(serverRoster);
+  });
+
+  it('reconciles roster immediately if socket is already connected and skipInitialConnect is false', async () => {
+    const mockSocket = {
+      connected: true,
+      on: vi.fn(),
+      off: vi.fn(),
+    } as unknown as LobbySocket;
+
+    const serverRoster: ParticipantVoteStatusDto[] = [
+      {
+        participantId: 'p-1',
+        displayName: 'Host',
+        isHost: true,
+        status: 'SUBMITTED',
+      },
+    ];
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(serverRoster);
+
+    const onRoster = vi.fn();
+    watchVoteStatus({
+      socket: mockSocket,
+      roomCode: 'AB12CD',
+      token: 'mock-token',
+      skipInitialConnect: false,
+      onRoster,
+    });
+
+    // Allow microtask to complete
+    await Promise.resolve();
+    expect(votingApi.getVotingStatus).toHaveBeenCalledWith('AB12CD', 'mock-token');
+    expect(onRoster).toHaveBeenCalledWith(serverRoster);
+  });
+
   it('reconciles roster from server on reconnect event (after disconnect)', async () => {
     const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
     const mockSocket = {

@@ -159,4 +159,18 @@ describe('VotingErrorState (WF-04)', () => {
       screen.getByText('A round is in progress. You will join the next one.'),
     ).toBeInTheDocument();
   });
+
+  it('associates aria-labelledby with the unique heading id (useId)', () => {
+    render(
+      <MemoryRouter>
+        <VotingErrorState kind="rejected" roomCode="AB12CD" />
+      </MemoryRouter>,
+    );
+
+    const section = screen.getByTestId('voting-error-state');
+    const heading = screen.getByRole('heading', { level: 1, name: 'Submission Failed' });
+
+    expect(section.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(section.getAttribute('aria-labelledby')).toBe(heading.getAttribute('id'));
+  });
 });

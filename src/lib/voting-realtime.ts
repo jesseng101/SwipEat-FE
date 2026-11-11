@@ -68,6 +68,10 @@ export function watchVoteStatus({
   socket.on('disconnect', handleDisconnect);
   socket.on('connect', handleConnect);
 
+  if (!skipInitialConnect && socket.connected) {
+    void handleConnect();
+  }
+
   return () => {
     socket.off('vote:status-changed', handleVoteStatusChanged);
     socket.off('disconnect', handleDisconnect);

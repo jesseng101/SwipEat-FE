@@ -15,7 +15,8 @@ export const ballotDraftSchema = z.object({
   version: z.literal(BALLOT_DRAFT_SCHEMA_VERSION),
   roomCode: z.string().min(1),
   participantId: z.string().min(1),
-  roundId: z.string().min(1),
+  deckId: z.string().min(1),
+  deckVersion: z.number().int().positive(),
   choices: z.record(z.string(), ballotChoiceSchema),
   superLikePlaceId: z.string().nullable().optional(),
   cursorIndex: z.number().int().nonnegative().default(0),
@@ -30,11 +31,12 @@ export type BallotDraftInput = z.input<typeof ballotDraftSchema>;
 export interface BallotDraftScope {
   roomCode: string;
   participantId: string;
-  roundId: string;
+  deckId: string;
+  deckVersion: number;
 }
 
 export function getBallotDraftKey(scope: BallotDraftScope): string {
-  return `swipeat:ballot-draft:v${BALLOT_DRAFT_SCHEMA_VERSION}:${scope.roomCode.trim().toUpperCase()}:${scope.participantId}:${scope.roundId}`;
+  return `swipeat:ballot-draft:v${BALLOT_DRAFT_SCHEMA_VERSION}:${scope.roomCode.trim().toUpperCase()}:${scope.participantId}:${scope.deckId}:${scope.deckVersion}`;
 }
 
 const ROOM_PREFIX = 'swipeat:ballot-draft:';
@@ -45,7 +47,12 @@ const ROOM_PREFIX = 'swipeat:ballot-draft:';
  */
 export function saveBallotDraft(
   scope: BallotDraftScope,
-  draft: Partial<Omit<BallotDraftInput, 'version' | 'roomCode' | 'participantId' | 'roundId'>> & {
+  draft: Partial<
+    Omit<
+      BallotDraftInput,
+      'version' | 'roomCode' | 'participantId' | 'deckId' | 'deckVersion'
+    >
+  > & {
     choices: Record<string, BallotChoice>;
   },
 ): boolean {
@@ -55,7 +62,8 @@ export function saveBallotDraft(
       version: BALLOT_DRAFT_SCHEMA_VERSION,
       roomCode: scope.roomCode.trim().toUpperCase(),
       participantId: scope.participantId,
-      roundId: scope.roundId,
+      deckId: scope.deckId,
+      deckVersion: scope.deckVersion,
       updatedAt: draft.updatedAt || new Date().toISOString(),
     };
 
@@ -72,27 +80,48 @@ export function saveBallotDraft(
 }
 
 /**
- * Retrieves uncommitted ballot draft for a specific participant and round (AC-05.2).
- * Deletes mismatched/corrupt drafts and returns null.
+ * Retrieves uncommitted ballot draft for a specific participant, deck, and deck version (AC-05.2).
+ * Removes stale deck versions, corrupt, or mismatched drafts and returns null.
  */
 export function getBallotDraft(scope: BallotDraftScope): BallotDraft | null {
   const targetKey = getBallotDraftKey(scope);
   try {
-    // Clean up old round drafts for this room + participant to prevent cross-round leakage (AC-05.2)
+    // Clean up old deck/version drafts for this room + participant to prevent cross-round leakage (AC-05.2).
+    // Collect keys first before removing to never mutate localStorage during forward iteration.
     const participantPrefix = `${ROOM_PREFIX}v${BALLOT_DRAFT_SCHEMA_VERSION}:${scope.roomCode.trim().toUpperCase()}:${scope.participantId}:`;
+    const staleKeys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (key && key.startsWith(participantPrefix) && key !== targetKey) {
-        localStorage.removeItem(key);
+        staleKeys.push(key);
       }
     }
+    staleKeys.forEach((key) => localStorage.removeItem(key));
 
     const raw = localStorage.getItem(targetKey);
     if (!raw) return null;
 
-    const json = JSON.parse(raw);
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      localStorage.removeItem(targetKey);
+      return null;
+    }
+
     const parsed = ballotDraftSchema.safeParse(json);
     if (!parsed.success) {
+      localStorage.removeItem(targetKey);
+      return null;
+    }
+
+    // Verify scope matches the loaded draft content
+    if (
+      parsed.data.roomCode !== scope.roomCode.trim().toUpperCase() ||
+      parsed.data.participantId !== scope.participantId ||
+      parsed.data.deckId !== scope.deckId ||
+      parsed.data.deckVersion !== scope.deckVersion
+    ) {
       localStorage.removeItem(targetKey);
       return null;
     }
@@ -110,6 +139,9 @@ export function getBallotDraft(scope: BallotDraftScope): BallotDraft | null {
 
 /**
  * Clears uncommitted ballot draft for a specific scope or all drafts for a room (T10/T14).
+ *
+ * NOTE: Passing a roomCode string intentionally clears every participant's draft
+ * for that room on a shared browser to prevent stale ballot leakage across sessions.
  */
 export function clearBallotDraft(target: BallotDraftScope | string): void {
   try {

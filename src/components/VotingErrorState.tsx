@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Link } from 'react-router-dom';
 
 import { getErrorMessage } from '../lib/errors';
@@ -42,6 +43,7 @@ export function VotingErrorState({
   checkingStatus = false,
   className = '',
 }: VotingErrorStateProps) {
+  const headingId = useId();
   const title = titles[kind] || 'Voting Error';
 
   const getMessage = (): string => {
@@ -73,7 +75,7 @@ export function VotingErrorState({
     <section
       data-testid="voting-error-state"
       data-error-kind={kind}
-      aria-labelledby="voting-error-title"
+      aria-labelledby={headingId}
       className={`mx-auto flex w-full max-w-md flex-col justify-center gap-6 py-10 ${className}`}
     >
       <div className="space-y-3 rounded-3xl border border-line bg-surface p-6 text-center shadow-md">
@@ -84,7 +86,7 @@ export function VotingErrorState({
           {kind === 'rejected' ? '!' : 'ℹ'}
         </span>
 
-        <h1 id="voting-error-title" className="text-2xl font-extrabold tracking-tight text-ink">
+        <h1 id={headingId} className="text-2xl font-extrabold tracking-tight text-ink">
           {title}
         </h1>
 

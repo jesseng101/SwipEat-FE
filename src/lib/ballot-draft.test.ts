@@ -12,11 +12,17 @@ describe('ballot-draft (T10 / AC-05)', () => {
   const scope: BallotDraftScope = {
     roomCode: 'AB12CD',
     participantId: 'p-1',
-    roundId: 'round-1',
+    deckId: 'deck-1',
+    deckVersion: 1,
   };
 
   beforeEach(() => {
     localStorage.clear();
+  });
+
+  it('generates key scoped by schema version, roomCode, participantId, deckId, and deckVersion', () => {
+    const key = getBallotDraftKey(scope);
+    expect(key).toBe('swipeat:ballot-draft:v1:AB12CD:p-1:deck-1:1');
   });
 
   it('saves and retrieves a valid ballot draft with LIKE and PASS actions', () => {
@@ -36,6 +42,8 @@ describe('ballot-draft (T10 / AC-05)', () => {
 
     const loaded = getBallotDraft(scope);
     expect(loaded).not.toBeNull();
+    expect(loaded?.deckId).toBe('deck-1');
+    expect(loaded?.deckVersion).toBe(1);
     expect(loaded?.choices['place-1']).toEqual({ placeId: 'place-1', action: 'LIKE' });
     expect(loaded?.choices['place-2']).toEqual({ placeId: 'place-2', action: 'PASS' });
     expect(loaded?.superLikePlaceId).toBe('place-1');
@@ -45,25 +53,63 @@ describe('ballot-draft (T10 / AC-05)', () => {
     expect(loaded?.tabOwnerId).toBe('tab-123');
   });
 
-  it('deletes drafts from previous rounds on rematch to prevent silent reuse (AC-05.2)', () => {
-    // Save draft for round 1
+  it('deletes drafts from previous deck versions or decks on rematch to prevent silent reuse (AC-05.2)', () => {
+    // Save draft for deck 1 version 1
     saveBallotDraft(scope, {
       choices: { 'place-1': { placeId: 'place-1', action: 'LIKE' } },
       cursorIndex: 1,
     });
 
-    const round2Scope: BallotDraftScope = {
+    const deckV2Scope: BallotDraftScope = {
       roomCode: 'AB12CD',
       participantId: 'p-1',
-      roundId: 'round-2', // Rematch with new round
+      deckId: 'deck-1',
+      deckVersion: 2, // New deck version
     };
 
-    // When loading round 2 draft, the round 1 draft must be purged
-    const round2Draft = getBallotDraft(round2Scope);
-    expect(round2Draft).toBeNull();
+    // When loading v2 draft, the v1 draft must be purged
+    const v2Draft = getBallotDraft(deckV2Scope);
+    expect(v2Draft).toBeNull();
 
-    // Round 1 draft should now be gone from localStorage
+    // v1 draft should now be gone from localStorage
     expect(localStorage.getItem(getBallotDraftKey(scope))).toBeNull();
+  });
+
+  it('safely cleans up multiple stale drafts without skipping due to index mutation', () => {
+    // Populate several older deck drafts for this participant
+    for (let v = 1; v <= 5; v++) {
+      saveBallotDraft(
+        {
+          roomCode: 'AB12CD',
+          participantId: 'p-1',
+          deckId: 'deck-1',
+          deckVersion: v,
+        },
+        {
+          choices: { 'place-1': { placeId: 'place-1', action: 'LIKE' } },
+        },
+      );
+    }
+
+    const currentScope: BallotDraftScope = {
+      roomCode: 'AB12CD',
+      participantId: 'p-1',
+      deckId: 'deck-1',
+      deckVersion: 6,
+    };
+
+    // Loading new version should clean up all 5 older versions without skipping
+    getBallotDraft(currentScope);
+
+    for (let v = 1; v <= 5; v++) {
+      const oldKey = getBallotDraftKey({
+        roomCode: 'AB12CD',
+        participantId: 'p-1',
+        deckId: 'deck-1',
+        deckVersion: v,
+      });
+      expect(localStorage.getItem(oldKey)).toBeNull();
+    }
   });
 
   it('rejects and purges malformed or corrupted draft data without throwing', () => {
@@ -80,8 +126,29 @@ describe('ballot-draft (T10 / AC-05)', () => {
         version: 1,
         roomCode: 'AB12CD',
         participantId: 'p-1',
-        roundId: 'round-1',
+        deckId: 'deck-1',
+        deckVersion: 1,
         choices: { 'place-1': { placeId: 'place-1', action: 'INVALID_ACTION' } },
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+
+    expect(getBallotDraft(scope)).toBeNull();
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('rejects and purges scope-mismatched draft data from target key', () => {
+    const key = getBallotDraftKey(scope);
+    // Draft payload has deckVersion 2 stored under deckVersion 1 key
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        version: 1,
+        roomCode: 'AB12CD',
+        participantId: 'p-1',
+        deckId: 'deck-1',
+        deckVersion: 2,
+        choices: { 'place-1': { placeId: 'place-1', action: 'LIKE' } },
         updatedAt: new Date().toISOString(),
       }),
     );
@@ -108,12 +175,33 @@ describe('ballot-draft (T10 / AC-05)', () => {
     clearBallotDraft(scope);
     expect(getBallotDraft(scope)).toBeNull();
 
-    // Test clear by room code string
+    // Test clear by room code string clears all participants' drafts for that room
     saveBallotDraft(scope, {
       choices: { 'place-1': { placeId: 'place-1', action: 'LIKE' } },
       cursorIndex: 1,
     });
+    saveBallotDraft(
+      {
+        roomCode: 'AB12CD',
+        participantId: 'p-2',
+        deckId: 'deck-1',
+        deckVersion: 1,
+      },
+      {
+        choices: { 'place-2': { placeId: 'place-2', action: 'PASS' } },
+        cursorIndex: 1,
+      },
+    );
+
     clearBallotDraft('AB12CD');
     expect(getBallotDraft(scope)).toBeNull();
+    expect(
+      getBallotDraft({
+        roomCode: 'AB12CD',
+        participantId: 'p-2',
+        deckId: 'deck-1',
+        deckVersion: 1,
+      }),
+    ).toBeNull();
   });
 });

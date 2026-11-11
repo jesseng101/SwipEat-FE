@@ -19,13 +19,11 @@ export const votingPlaceSnapshotSchema = z.object({
   rank: z.number().int().positive(),
   name: z.string().min(1),
   photoUrl: z.string(),
-  image: z.string(),
   menuPreview: z.string(),
   address: z.string(),
   priceLevel: priceLevelSchema.nullable(),
   rating: z.number().nullable(),
   distanceKm: z.number(),
-  estimatedDistance: z.number(),
 }) satisfies z.ZodType<VotingPlaceSnapshotDto>;
 
 export const votingEntrySchema = z.object({
@@ -33,7 +31,6 @@ export const votingEntrySchema = z.object({
   deckVersion: z.number().int().positive(),
   places: z.array(votingPlaceSnapshotSchema),
   myStatus: z.enum(['PENDING', 'SUBMITTED']),
-  status: z.enum(['PENDING', 'SUBMITTED']),
   roster: votingRosterSchema,
 }) satisfies z.ZodType<VotingEntryDto>;
 

@@ -2,7 +2,6 @@ import type { ParticipantVoteStatusDto } from '../api/types';
 import { VoteStatusPanel } from './VoteStatusPanel';
 
 export interface VotingSubmittedViewProps {
-  roomCode: string;
   roster: ParticipantVoteStatusDto[];
   myParticipantId?: string;
   onBackToLobby?: () => void;
@@ -58,8 +57,8 @@ export function VotingSubmittedView({
           className="rounded-2xl border border-line bg-brand-50 p-4 text-sm font-medium text-brand-800"
         >
           {isEveryoneDone
-            ? 'All participants have submitted! Waiting for group results…'
-            : `Waiting for the rest of the group (${submittedCount} of ${totalCount} submitted)… Results will appear once everyone finishes.`}
+            ? 'All participants have submitted! Waiting for results…'
+            : `Waiting for the rest of the group (${submittedCount} of ${totalCount} submitted)… Waiting for results.`}
         </div>
 
         {/* Locked Choices Indicator (AC-04.3) */}

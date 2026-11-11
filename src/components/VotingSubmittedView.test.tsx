@@ -24,7 +24,6 @@ describe('VotingSubmittedView (WF-03 Submitted / Waiting for Results)', () => {
     const onBackToLobby = vi.fn();
     render(
       <VotingSubmittedView
-        roomCode="AB12CD"
         roster={mockRoster}
         myParticipantId="p-1"
         onBackToLobby={onBackToLobby}
@@ -46,32 +45,33 @@ describe('VotingSubmittedView (WF-03 Submitted / Waiting for Results)', () => {
     expect(onBackToLobby).toHaveBeenCalledTimes(1);
   });
 
-  it('renders waiting message when participants are still pending', () => {
-    render(<VotingSubmittedView roomCode="AB12CD" roster={mockRoster} myParticipantId="p-1" />);
+  it('renders neutral waiting message when participants are still pending (compatible with Force Finish)', () => {
+    render(<VotingSubmittedView roster={mockRoster} myParticipantId="p-1" />);
 
     const handoffStatus = screen.getByTestId('voting-handoff-status');
     expect(handoffStatus).toHaveTextContent('Waiting for the rest of the group (1 of 2 submitted)');
-    expect(handoffStatus).toHaveTextContent('Results will appear once everyone finishes.');
+    expect(handoffStatus).toHaveTextContent('Waiting for results.');
+    expect(handoffStatus).not.toHaveTextContent('Results will appear once everyone finishes');
   });
 
-  it('renders ready message when all participants have submitted', () => {
+  it('renders neutral waiting message when all participants have submitted', () => {
     const allSubmittedRoster: ParticipantVoteStatusDto[] = mockRoster.map((p) => ({
       ...p,
       status: 'SUBMITTED',
     }));
 
     render(
-      <VotingSubmittedView roomCode="AB12CD" roster={allSubmittedRoster} myParticipantId="p-1" />,
+      <VotingSubmittedView roster={allSubmittedRoster} myParticipantId="p-1" />,
     );
 
     const handoffStatus = screen.getByTestId('voting-handoff-status');
     expect(handoffStatus).toHaveTextContent(
-      'All participants have submitted! Waiting for group results…',
+      'All participants have submitted! Waiting for results…',
     );
   });
 
   it('embeds Group Vote Status panel (T15)', () => {
-    render(<VotingSubmittedView roomCode="AB12CD" roster={mockRoster} myParticipantId="p-1" />);
+    render(<VotingSubmittedView roster={mockRoster} myParticipantId="p-1" />);
 
     // VoteStatusPanel is embedded inline
     expect(screen.getByTestId('vote-status-panel')).toBeInTheDocument();
