@@ -25,6 +25,21 @@ const errorMessages = {
   INVALID_RESPONSE: 'Could not load the room information. Please try again.',
   SESSION_STORAGE_UNAVAILABLE:
     'Your browser could not save your room session. Please allow site storage and try again.',
+  NOT_HOST: 'Only the current host can perform this action.',
+  NOT_IN_CURRENT_ROUND: 'A round is in progress. You will join the next one.',
+  DECK_NOT_FOUND: 'The group’s places are not ready yet.',
+  CONTEXT_NOT_STARTED: 'This round is no longer active. Return to the lobby.',
+  NOT_ENOUGH_PARTICIPANTS: 'At least 3 participants are required.',
+  NOT_ENOUGH_SUBMISSIONS:
+    'At least 3 participants must submit, and everyone included in this round must resubmit.',
+  CONFIRMATION_REQUIRED:
+    'Confirm that participants who have not submitted will wait for the next round.',
+  DECK_ALREADY_FINALIZED: 'The group’s places are already ready.',
+  CRITERIA_LOCKED: 'Criteria are locked because generation has started.',
+  CRITERIA_UNCHANGED: 'Review and change your criteria before trying again.',
+  GENERATION_IN_PROGRESS: 'The group’s places are being prepared. Please wait.',
+  NO_MATCHING_PLACES: 'No places match the group’s mandatory constraints.',
+  GENERATION_FAILED: 'Could not prepare the group’s places. Please try again.',
 };
 
 /** Supports server codes and local client/storage codes; unknown values get a safe fallback. */
@@ -35,6 +50,19 @@ export function getErrorMessage(code: unknown): string {
 
 /** Map details[].field/rule to inline feedback without displaying server text. */
 export function getValidationMessage({ field, rule }: ErrorDetail): string {
+  const criteriaLabels: Record<string, string> = {
+    radiusKm: 'maximum travel distance',
+    budget: 'budget preference',
+    cuisines: 'cuisine preference',
+    dietary: 'dietary requirements',
+    allergies: 'allergies',
+  };
+  if (Object.hasOwn(criteriaLabels, field)) {
+    if (rule === 'contradictory') return 'Choose No Preference or specific cuisines, not both.';
+    if (rule === 'duplicate') return 'Select each option only once.';
+    if (rule === 'required') return `Choose your ${criteriaLabels[field]}.`;
+    return `Choose supported options for ${criteriaLabels[field]}.`;
+  }
   if (field === 'nickname') {
     switch (rule) {
       case 'required':

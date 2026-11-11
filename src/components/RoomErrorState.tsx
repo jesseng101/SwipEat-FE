@@ -13,10 +13,12 @@ export function RoomErrorState({
   code,
   onRetry,
   fallbackTitle = 'Unable to join room',
+  retrying = false,
 }: {
   code: string;
   onRetry?: () => void;
   fallbackTitle?: string;
+  retrying?: boolean;
 }) {
   const title = Object.hasOwn(titles, code) ? titles[code] : fallbackTitle;
   return (
@@ -36,9 +38,10 @@ export function RoomErrorState({
         <button
           type="button"
           onClick={onRetry}
-          className="min-h-12 rounded-xl border border-brand-800 px-4 py-3 font-bold text-brand-800 hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-800"
+          disabled={retrying}
+          className="min-h-12 rounded-xl border border-brand-800 px-4 py-3 font-bold text-brand-800 hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Try again
+          {retrying ? 'Trying again…' : 'Try again'}
         </button>
       )}
       <Link

@@ -2,7 +2,7 @@
   "name": "swipeat-fe",
   "version": "0.1.0",
   "private": true,
-  "description": "SwipEat frontend – Vite + React + TypeScript SPA",
+  "description": "SwipEat frontend \u2013 Vite + React + TypeScript SPA",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -16,7 +16,12 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:unit": "vitest run src",
+    "test:e2e": "vitest run e2e",
+    "test:integration:real": "node scripts/epic2-real-smoke.mjs",
+    "test:playwright": "playwright test",
+    "test:playwright:report": "playwright show-report artifacts/playwright-report"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -28,6 +33,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.64.1",
     "@tailwindcss/vite": "^4.3.3",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^7.0.1",

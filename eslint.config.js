@@ -6,7 +6,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'coverage', 'node_modules', 'public/mockServiceWorker.js'] },
+  { ignores: ['dist', 'coverage', 'artifacts', 'node_modules', 'public/mockServiceWorker.js'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -26,7 +26,12 @@ export default tseslint.config(
     },
   },
   {
-    files: ['*.config.{js,ts}'],
+    // Playwright fixtures call `use(...)`, which the React hooks rule mistakes for a hook.
+    files: ['playwright/**/*.ts'],
+    rules: { 'react-hooks/rules-of-hooks': 'off' },
+  },
+  {
+    files: ['*.config.{js,ts}', 'scripts/**/*.mjs'],
     languageOptions: { globals: globals.node },
   },
   prettier,

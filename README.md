@@ -574,6 +574,536 @@ git switch -c feature/epic1-<short-name>
 - Open a PR into `dev`. It needs green CI and 1 approval. Keep PRs small (one or two steps).
 - `dev` is merged into `main` and tagged at the end of each sprint.
 
+## Staging deploy
+
+| Environment | Branch | Frontend (Vercel)                                                  | Backend (Render)                          |
+| ----------- | ------ | ------------------------------------------------------------------ | ----------------------------------------- |
+| Production  | `main` | project `swipeat` – Git integration                                | `https://swipeat-be.onrender.com`         |
+| Staging     | `dev`  | project `swipeat-staging` – `.github/workflows/deploy-staging.yml` | `https://swipeat-be-staging.onrender.com` |
+
+Every push to `dev` (and **Run workflow** on the Actions tab) runs lint and tests, builds with `VITE_API_URL` = the staging backend and `VITE_USE_MOCK=false`, checks the bundle really targets that URL, and deploys to the production domain of the `swipeat-staging` Vercel project. The step summary shows the deployment URL. When `STAGING_FE_URL` is set it also checks that `/`, `/join/<code>` and `/room/<code>/criteria` return 200 (SPA rewrite in `vercel.json`) and wakes the free Render backend.
+
+Why a workflow: Vercel Hobby blocks Git-triggered builds of commits whose author is not in the Vercel team. The workflow deploys with the repository owner's token from a copy without `.git`, so the deployment is attributed to the owner. A separate project keeps staging on a public production domain (preview URLs sit behind Vercel login) with its own settings.
+
+One-time setup (repository owner):
+
+1. Vercel → **Add New → Project** named `swipeat-staging`, without connecting a Git repository (or disconnect it under Settings → Git), so only the workflow deploys it. Framework: Vite.
+2. Vercel → Account Settings → **Tokens** → create a token with access to the team.
+3. GitHub → this repository → Settings → **Secrets and variables → Actions**:
+
+   | Kind     | Name                        | Value                                                                       |
+   | -------- | --------------------------- | --------------------------------------------------------------------------- |
+   | Secret   | `VERCEL_TOKEN`              | the token from step 2                                                       |
+   | Secret   | `VERCEL_ORG_ID`             | team id (Vercel → team Settings → General → Team ID)                        |
+   | Secret   | `VERCEL_STAGING_PROJECT_ID` | project id of `swipeat-staging` (Settings → General → Project ID)           |
+   | Variable | `STAGING_FE_URL`            | staging domain, e.g. `https://swipeat-staging.vercel.app` (no trailing `/`) |
+   | Variable | `STAGING_API_URL`           | optional; defaults to `https://swipeat-be-staging.onrender.com`             |
+
+4. Render → `SwipEat-BE-staging` → Environment: set `FRONTEND_URL` to the same value as `STAGING_FE_URL` (CORS and share links), then redeploy.
+5. Actions → **Deploy staging** → **Run workflow** on `dev`.
+
+The `TEAM_SEED` place data is allowed on staging (demo / QA) but never on production (Spec v1.1 BR-41).
+
+## Epic 2 foundation (T10)
+
+Contract: `SwipEat-BE/docs/api-contract-epic2.md` v0.4.2, together with
+`docs/place-data-decision.md` and the BA Response of 12 October. The BA response takes
+precedence over conflicting v1.0 task wording.
+
+- `src/api/context.ts`: options, Start, Cancel, own criteria GET/PUT/submit, group status,
+  generate (including Proceed confirmation), state recovery and deck retrieval. Every JSON
+  response is validated; AbortSignal and API error codes are preserved.
+- `src/lib/context-validation.ts`: draft/submit validation. Radius supports only 1/3/5/10/15 km;
+  No Preference is exclusive for cuisines. Empty dietary/allergy arrays are valid.
+- `src/stores/context.ts`: in-memory private state scoped to room and participant. The state
+  contains phase, own criteria, public group status and deck; local edits survive updates from
+  another tab and a conflict can be resolved with `acceptServerCriteria()`. A new round resets
+  criteria versions and local edits. Real criteria are not copied to localStorage.
+- `watchContext()`: validates socket payloads, recovers with GET context/state after events,
+  reconnect and visibility changes, aborts superseded requests, handles session/room termination
+  and enforces the local expiry deadline. A provided `socket` is observed without connecting or
+  disconnecting it; T11 can reuse its Lobby connection. A standalone observer owns its socket.
+- Nested `/room/:roomCode/criteria`, `/status` and `/deck` routes recover before deciding the
+  screen. Explicit `/criteria?edit=true` permits Edit/Review while COLLECTING/NO_MATCH.
+  Waiting participants return to Lobby with `location.state.contextWaitingReason` for T11.
+
+The criteria route provides T12, Group Status provides T13, and T14 supplies generation/no-match
+screens and the deck handoff, described below; T11 adds the Lobby Start/waiting
+UI. These tasks do not replace real BE integration (T17).
+
+### Mock development and verification
+
+Use `VITE_USE_MOCK=true`, restart Vite, and open `http://localhost:5173`. MSW handles REST;
+context changes invalidate observers in the same tab and storage events update other tabs.
+No real Socket.IO connection is opened for mock tokens. Mock data persists under
+`swipeat:mock:context:v1` alongside the existing `swipeat:mock:rooms:v1` snapshot. These
+snapshots contain synthetic test data, including fixture credentials, and exist only in mock mode.
+Web Locks on localhost/HTTPS serialize mock requests across tabs; on insecure LAN HTTP the
+fallback serializes requests within each tab. Real concurrency is enforced by the BE database.
+
+For a development smoke check before T11 exists, run this in the browser console on the FE
+origin (development only):
+
+```js
+const contextApi = await import('/src/api/context.ts');
+const sessionApi = await import('/src/lib/session.ts');
+const roomCode = 'FIVE00';
+const participantToken = 'mock-token-FIVE00-1'; // public mock credential, never a BE token
+const current = await contextApi.startContext(roomCode, participantToken);
+sessionApi.saveSession(roomCode, { participantId: current.me.participantId, participantToken });
+location.assign('/room/FIVE00/criteria');
+```
+
+Expected: the Personal criteria form restores the round. To exercise progression from the
+console after navigation, re-import `contextApi` as above and submit the first three fixture
+members:
+
+```js
+const contextApi = await import('/src/api/context.ts');
+const input = {
+  radiusKm: 3,
+  budget: 'NO_PREFERENCE',
+  cuisines: ['NO_PREFERENCE'],
+  dietary: [],
+  allergies: [],
+};
+await Promise.all(
+  [1, 2, 3].map((n) => contextApi.submitCriteria('FIVE00', `mock-token-FIVE00-${n}`, input)),
+);
+await contextApi.generateDeck('FIVE00', 'mock-token-FIVE00-1', { proceedWithSubmittedOnly: true });
+```
+
+Expected: the observer moves to Status after submission and Deck after generation. Participants
+4–5 remain room members but wait for the next round; they cannot retrieve the deck. `Cancel`
+works only before generation or after No Match. Open a separate fixture round to check it.
+
+For a fresh independent scenario, remove `swipeat:mock:context:v1` from this site's localStorage,
+reload, and run the setup again. This resets all mock rounds without touching real BE data.
+
+No-match fixture: submit `allergies: ['SESAME']` for one included participant. No fixture can
+accommodate SESAME. Generation returns 422 and retains SUBMITTED criteria; unchanged retries
+are refused. Edit/resubmit that participant with `allergies: []` to permit another generation.
+
+Requests may include `x-swipeat-mock-error: <contract code>` to force errors without changing
+app request shapes. On generation, `GENERATION_FAILED` and `NO_MATCHING_PLACES` also update
+the round phase; other forced codes simulate HTTP failures only. A technical failure preserves
+submitted members and Proceed exclusions for retry. The synthetic 24-place catalog supports
+top-20, fewer-than-20 and zero-place outcomes; it is not the real seed or allergy advice.
+
+Run `npm test`, `npm run lint`, `npm run build` and `npm run format:check` before a PR.
+Tests cover HTTP/auth/wrappers, privacy, partial drafts, same-record multi-tab writes, concurrent
+Start/Generate, Proceed exclusions, Cancel, No Match revision, technical retry, full rooms,
+Host transfer, room closure during generation, stale recovery and terminal routing. Real sockets
+and the catalog still require T17 integration checks.
+
+## Context Collection Entry State (T11)
+
+Lobby (`/room/:roomCode`) extends the EPIC 1 Lobby with the context-collection entry state
+(US-01 / FR-01..FR-05, VE-01, VE-02, WF-01):
+
+- **Host 'Start Context Collection' button**: Only visible to the Host. Disabled when `< 3`
+  participants with an accessible explanation ("At least 3 participants are required to start context collection.").
+  Enabled once 3 or more participants join. Clicking triggers `POST /context/start`, recovers state,
+  and navigates the Host to `/room/:roomCode/criteria`.
+- **Guest waiting message**: Non-host participants see "Waiting for the host to start context collection…".
+- **Entry state badge**: Displays alongside the room code with states:
+  - `Available` (`available`): when room has $\ge 3$ participants and no round in progress.
+  - `In Progress` (`in-progress`): when context collection, generation, or no-match is ongoing.
+  - `Completed` (`completed`): when the deck is ready (`DECK_READY`).
+  - `Unavailable` (`unavailable`): when $< 3$ participants are present.
+  - `Syncing` (`syncing`): while round recovery or reconnect is pending; Start remains disabled.
+- **One context-event owner**: `watchContext` validates `context:started` / `context:cancelled`
+  and performs ordered, cancellable recovery. The Lobby's `applyContextNavigation` makes one
+  `contextRoute` decision using the recovered state, with `replace: true`. `watchLobby` owns
+  membership/presence only and has no context callbacks registered on this page.
+- **Recovery and errors**: reconnect/visibility recover the latest round; a failed context
+  read keeps the Lobby visible with safe inline feedback and **Retry round recovery**.
+  Start has an abort/unmount guard and a 10 s timeout; it leaves the Starting state after
+  timeout and only re-enables after authoritative round recovery permits a new Start.
+- **Late-joining Guest**: A guest joining an active round is excluded from the current round and
+  sees the dedicated "Session in progress" notice ("A round is in progress – you will join the next one")
+  and the "In Progress" badge, remaining in the lobby until the next round.
+- Responsive mobile layout tested and verified at 375 px width.
+
+## Personal Criteria Form (T12)
+
+`/room/:roomCode/criteria` loads the supported choices from `GET /context/options` and restores
+your own saved criteria from context recovery. It uses the existing Mango theme and native
+radio/checkbox controls with keyboard focus, accessible groups and inline field errors.
+
+- Radius, budget and cuisines are required for Submit. Radius accepts 1/3/5/10/15 km. Cuisine
+  No Preference is exclusive; selecting a specific cuisine removes it. Dietary and allergy
+  selections are optional, strict exclusions, and may be empty.
+- **Save Draft** stores incomplete choices on the server. Ordinary edits are held in memory
+  until Save Draft or Submit; refresh restores the last server-confirmed version. No real
+  criteria are persisted in browser storage by the form.
+- **Submit Criteria** validates every field, submits once and opens Group Status. Requests
+  disable the form while pending; failures retain entered choices and show safe feedback.
+- **Edit My Criteria** on Status and **Review My Criteria** after No Match open
+  `/criteria?edit=true`. Opening alone never sends PUT. The first actual change to a submitted
+  record saves it as Draft, so it must be submitted again. If this save fails, choices remain
+  unsaved and the user may retry Save Draft; the previous submission remains authoritative
+  until the server confirms the draft.
+- A newer save from another tab updates a clean form. Dirty forms retain local changes and
+  offer **Use Saved Version**, **Save My Changes** or **Submit My Changes**. An older HTTP save
+  response cannot overwrite a newer confirmed criteria version.
+- An edit view stays read-only when generation starts. A server-reported lock also disables
+  editing if the following recovery fails. Deck-ready recovery still opens the deck route.
+  Expired/closed rooms and invalid sessions use the boundary's existing terminal handling.
+
+### Run and check the form with mocks
+
+Before T11's Start UI is available, start Vite with mocks and use the fixture setup in the
+T10 section above. These are synthetic mock credentials, not real backend sessions.
+
+```powershell
+$env:VITE_USE_MOCK = 'true'
+npm run dev
+```
+
+1. Open `http://localhost:5173`, run the fixture setup in the browser console, and open the
+   criteria route. Submit without required choices: all missing fields show feedback.
+2. Select only a radius, Save Draft, then reload: radius is restored and the remaining required
+   choices can still be empty. Edit without saving and reload: only the saved version returns.
+3. Complete radius, budget and cuisines; leave dietary/allergies empty and Submit. Group Status
+   opens. Edit My Criteria restores the submission; change a choice, observe Draft, then resubmit.
+4. Open the same criteria edit link in a second tab. Make unsaved changes in the first tab, then
+   Save Draft in the second: the first tab keeps its input and offers conflict resolution.
+5. Use the T10 No Match scenario to reach Review My Criteria. Revise the submitted constraint,
+   observe the round reopening, then submit again. Group progression is described under T13.
+6. Check at 375 px and desktop widths: choices wrap without horizontal overflow. Tab reaches
+   each group; arrows change a radio selection and Space toggles a checkbox. On missing fields,
+   Submit focuses the first invalid group.
+
+Component tests cover AC-02.1–02.6, saved-draft restore, server field errors, double submission,
+cross-tab conflicts, stale save acknowledgments, No Match revision, reconnect/lock handling and
+room expiry. Real Epic 2 REST/socket integration and physical-device QA remain T17/QA work.
+
+## Group Completion Status (T13)
+
+`/room/:roomCode/status` shows current-round participants, submitted/pending counts and
+Host actions. Not Started / In Progress / Submitted and Reconnecting are separate badges;
+no participant's criteria values or preference scores appear in the list.
+
+- Uses the T10 observer for automatic updates after submit/edit, leave, grace expiry and Host
+  transfer. A submitted participant in grace still counts. Host controls follow `me.role`;
+  Guests see the waiting message and their own Edit link.
+- Readiness comes from `canGenerate`, `requiresConfirmation` and `blockingReason`. With at least
+  three submitted participants the Host can Proceed even if some are pending. A native dialog
+  explains that pending participants stay in the room but leave this round, including the Host
+  if the Host has not submitted. Only confirmation sends `proceedWithSubmittedOnly: true`.
+  With everybody submitted, Generate sends no confirmation body.
+- Cancel Round requires confirmation in COLLECTING / NO_MATCH, including when fewer than three
+  participants remain. Success (204 or CONTEXT_NOT_STARTED) clears round data and returns to
+  Lobby without clearing the session or calling Leave. A matching `context:cancelled` event
+  clears private round data immediately, before recovery, on other tabs too.
+- Group changes invalidate an open confirmation. Requests guard double clicks; progression is
+  disabled while reconnecting, recovering, already generating, or unable to recover current
+  state. The BE still revalidates permission/readiness and enforces atomic generation.
+- **View Group Status** from Criteria uses `/status?view=true`, allowing unsubmitted members to
+  inspect progress and an unsubmitted Host to Proceed. Default refresh/deep-link recovery is
+  unchanged: unsubmitted members return to Criteria, waiting members return to Lobby. A Host
+  explicitly viewing public Status can keep managing the round after being excluded by Proceed;
+  this never grants criteria/deck membership. Included members still go to the deck when ready.
+- The small Cancel/Generate mock guard-order mismatch noted in PR #13 is fixed: a missing round
+  precedes NOT_HOST. A room Host need not be an included round member for Host actions.
+
+**Host permissions (contract v0.4.2 §3.4 / §6.8):** Generate/Proceed and Cancel follow the
+current room role, independently of round membership. Generate returns `{ deck: null }` to a
+Host outside the round, including a Host excluded by Proceed. The FE accepts that success and
+recovers public status; it never treats a null Generate deck as an error or as a private deck.
+`GET /deck` and `deck:ready` still require a real deck and included round membership. Stateful
+mocks redact both new (201) and existing (200) Generate responses for excluded/late Hosts.
+T17 must verify these permissions and response bodies against the real BE.
+
+### Run and check Group Status with mocks
+
+Use `VITE_USE_MOCK=true` and the T10 console fixture setup. Navigate from the Criteria form with
+**View Group Status**, or open `/room/FIVE00/status?view=true` after saving the mock session.
+
+1. With fewer than three submissions, Generate is disabled with its reason. Save/submit criteria
+   for fixture participants in the console and observe live badge/count updates without reload.
+2. Submit members 1–3 only: Proceed opens a warning for the two pending members. Keep Collecting
+   or Escape closes it without an API mutation. Confirm to generate for submitted members only.
+3. To test an unsubmitted Host, submit members 2, 3 and 5 instead. Member 5 is in grace but their
+   submission counts. Proceed warns that the Host will wait too; the Host receives no deck.
+4. Open Proceed, then change another member's submission in the console. Confirmation becomes
+   disabled until the Host reviews the updated group and opens a fresh warning.
+5. On an independent round, Cancel and confirm: all open same-session tabs return to Lobby,
+   with the existing session and room membership retained. Test with fewer than three members
+   and in No Match too. Generation and finalized decks prohibit Cancel.
+6. Verify Guest controls, Host transfer and the 10-person FULL00 fixture. At 375 px the list and
+   dialogs wrap without horizontal overflow. Dialog focus is trapped, starts on Keep Collecting
+   and returns to its trigger on dismissal; Escape is blocked during a pending request.
+
+Use localhost/HTTPS for cross-tab mock locking. The mock catalog and presence fixtures do not
+replace real Socket.IO/grace-period verification (T17). The room route owns the shared
+transport; T11's Start/waiting behavior and T15's recovery use the single context-event
+owner described above. T14 and T15 verification are documented in separate sections below.
+
+## Generation, Deck Ready and No Match (T14)
+
+T14 uses the prototype references **E2-08 Generating Master Deck**, **E2-09 Master Deck ready**
+and **E2-10 No matching places**, with BA response §§14–16 and contract v0.4.2 taking precedence
+over older prototype behavior.
+
+- `/room/:roomCode/status` shows generation feedback for included members and an explicitly
+  viewing room Host. Generation locks criteria and progression controls. A current-round
+  `deck:generating` event locks the UI immediately while authoritative REST recovery is pending.
+  The spinner respects reduced-motion preferences. The processing explanation does not claim
+  per-step completion or display invented percentages: the contract only supplies round phases.
+- Successful recovery automatically opens `/room/:roomCode/deck` for included round members.
+  The ready screen displays the actual eligible count (1–20), the same-deck/same-order notice,
+  and an accessible expandable list preserving server ids, names and rank order. No preference
+  scores or individual criteria appear. Waiting/excluded members cannot render the deck.
+- If any deck place has `metadataSource: "TEAM_SEED"`, the ready screen shows a demo-data
+  notice: dietary/allergy information is fictional, for development/demo/testing only, and
+  must not be used to make real dining decisions (contract §10.2 #12). Mixed-source decks
+  show the notice too; decks without TEAM_SEED do not get a seed-specific notice.
+- The deck route is the **Epic 2 handoff placeholder** specified in contract §6.9/§9. It does
+  not implement Epic 3 swipe/vote controls or invent an Epic 3 API/route. There is no mandatory
+  Continue click or automatic timer. Actual navigation into a future evaluation module must be
+  connected when that module and its route exist.
+- No Match retains submitted criteria, explains that mandatory constraints were not relaxed,
+  offers **Review My Criteria**, and shows live public group status. Unchanged input stays
+  blocked. A saved edit reopens COLLECTING; changed submissions and server readiness determine
+  retry availability, including the existing Proceed confirmation when allowed. Unedited
+  participants do not have to resubmit. Cancel remains available to the Host where permitted.
+- Technical generation failure is a separate safe, retryable message: no partial deck is shown,
+  submissions are retained, and only a current Host with recovered readiness can retry.
+  Duplicate clicks remain guarded by T13. Generation failure feedback survives recovery within
+  the active observer and clears when a new generation starts or the round changes.
+- Mock storage has a private `lastFailure` development marker to emulate `deck:failed` across
+  tabs and after reload. It is not an API/socket field. Real recovery has no persisted failure
+  field in v0.4.2; a newly loaded real client restores COLLECTING/readiness, while clients that
+  received `deck:failed` retain the failure notice. No request/response/event shape changed.
+
+### Run and check T14 with mocks
+
+Use `VITE_USE_MOCK=true`, restart Vite, and use the T10 fixture/session setup above. Submit all
+five FIVE00 fixture participants to test ordinary generation without the Proceed dialog:
+
+```js
+const contextApi = await import('/src/api/context.ts');
+const input = {
+  radiusKm: 3,
+  budget: 'NO_PREFERENCE',
+  cuisines: ['NO_PREFERENCE'],
+  dietary: [],
+  allergies: [],
+};
+await Promise.all(
+  [1, 2, 3, 4, 5].map((n) => contextApi.submitCriteria('FIVE00', `mock-token-FIVE00-${n}`, input)),
+);
+```
+
+1. Open `/room/FIVE00/status?view=true` in two tabs with the same fixture session and click
+   Generate. Both tabs should automatically reach the ready deck with the same ordered ids.
+   Refresh: the saved deck is restored. Use the keyboard to open **View eligible places**.
+2. For a smaller deck, on a fresh round submit `dietary: ['HALAL']` for one member and the
+   default input for the rest. The synthetic fixture yields six eligible places; the heading
+   must show six rather than a hard-coded 20. These are mock data, not the T03 seed catalog.
+3. For No Match, on a fresh round submit `allergies: ['SESAME']` for one included member.
+   Generate: No Match, no deck, unchanged retries blocked. Review restores your own criteria.
+   Save/edit and resubmit that member with `allergies: []`; status updates live and generation
+   becomes available according to readiness. Guests see Review but no Host actions.
+4. On a fresh submitted round, simulate a technical failure in the console (development only):
+
+   ```js
+   const { env } = await import('/src/config/env.ts');
+   await fetch(`${env.apiUrl}/api/v1/rooms/FIVE00/deck/generate`, {
+     method: 'POST',
+     headers: {
+       Authorization: 'Bearer mock-token-FIVE00-1',
+       'x-swipeat-mock-error': 'GENERATION_FAILED',
+     },
+   });
+   ```
+
+   Both tabs show the failure message while retaining submissions. Retry as Host: one deck is
+   created and the error clears. A Guest sees the failure/waiting message without a retry action.
+
+5. To inspect Generating slowly, use the console on a fresh submitted round. This pauses only
+   the synthetic mock transaction; it is not a production endpoint:
+
+   ```js
+   const { mockRoomStore } = await import('/src/mocks/room-store.ts');
+   const { mockContextStore } = await import('/src/mocks/context-store.ts');
+   const job = await mockRoomStore.run(() =>
+     mockContextStore.run(() =>
+       mockContextStore.beginGenerate('FIVE00', 'mock-token-FIVE00-1', {}),
+     ),
+   );
+   // Inspect locked controls / reduced-motion behavior, then complete the mock job:
+   await mockRoomStore.run(() =>
+     mockContextStore.run(() => mockContextStore.finishGenerate('FIVE00', job)),
+   );
+   ```
+
+6. Check 375 px and desktop layouts, refresh/deep links, room expiry/closure during generation,
+   and the T13 excluded-Host case. Generate must return `{ deck: null }` to an excluded/late
+   Host for both first generation and idempotent retry; the Host sees public status without
+   an invalid-response alert, while included members still receive the shared deck.
+7. With the real seeded deck (T17), check the **Demo data** notice appears when a place has
+   `metadataSource: "TEAM_SEED"`. `DeckStates.test.tsx` covers seed-only, mixed and non-seed
+   responses; the synthetic mock catalog uses `MOCK_FIXTURE`, not TEAM_SEED.
+
+Automated coverage includes AC-05.5 and AC-06.1–06.3, actual deck sizes, Host/Guest permissions,
+immediate socket locking, failure recovery, duplicate retry clicks, ordered shared decks,
+late/excluded membership and terminal screens. T17 still verifies real BE/socket behavior;
+physical-device QA and the future Epic 3 evaluation module are not completed by mock checks.
+
+## Validation, terminal states and recovery (T15)
+
+T15 integrates the earlier recovery guards with T11's Lobby entry and contract v0.4.2.
+This branch is rebased onto **PR #22's reviewed T11 (`e1ad3ce` on `dev`)**, after
+PR #21 (`0c64cbc`). It preserves the reviewed timeout, single REPLACE navigation,
+cancellable ordered recovery, inline errors and completed/waiting entry behavior.
+Real BE/physical-device integration remains T17/QA.
+
+### Implemented and verified
+
+- A room-level transport owner keeps the same Socket.IO connection while Lobby, Criteria,
+  Status and Deck exchange observers. Route changes remove observer listeners, not the
+  shared connection. Leaving the room route, changing credentials or a terminal/session-ended
+  event closes it. A disconnected connection stays marked reconnecting across route changes.
+- Lobby uses authoritative context/state recovery on entry, reconnect, visibility and
+  context events, including cross-tab mock changes. Ordinary `lobby:state` updates only
+  update the membership observer; they do not launch another pair of recovery requests.
+  Start is blocked during pending/failed
+  recovery or reconnect; repeated Start clicks share one request and late responses cannot
+  redirect a departed/replaced session. Retry uses safe messages.
+- On context screens, Lobby/presence updates and other participants' criteria Save/Submit events are
+  coalesced into a background recovery read (250 ms) when the round, phase and the caller's
+  membership/role are unchanged. The caller's own criteria updates still recover privately.
+  They do not show the blocking recovery banner or disable an editable criteria form. Events
+  during a pending read queue one follow-up instead of repeatedly aborting the request.
+  Initial load, reconnect and round/permission transitions still use blocking recovery;
+  generation locks criteria immediately and supersedes any older background result.
+- A transient network/server failure during a background read retries silently after 1 s,
+  then 2 s, preserving local choices. A third failure exposes the normal safe Retry message.
+  Foreground recovery errors and terminal/session errors remain visible immediately.
+- In real mode, only the Lobby observer writes membership snapshots to the Lobby store,
+  preserving its revision guards. Context recovery reads its own room snapshot for session/
+  expiry validation. Mock mode uses the recovery snapshot because it has no Lobby socket.
+- Included participants recover to Criteria, Status, Generating/No Match or the saved Deck.
+  Late/excluded participants stay in Lobby; a waiting Host can explicitly **View Group Status**
+  to use authorized Proceed/Cancel without gaining criteria/deck access. Cancel clears stale
+  waiting flags and permits membership in the next round. Incoming events trigger recovery
+  rather than assigning a guessed role/membership from a room-wide payload.
+- Criteria editing, Save Draft and Submit remain blocked during disconnection, pending recovery
+  and failed/untrusted recovery. The handlers re-check the live owner, round, membership, phase
+  and recovery state before changing/sending values, rather than relying only on disabled buttons.
+  Local edits are kept; a successful recovery unlocks valid collection again.
+- The boundary distinguishes **Reconnecting…** from **Syncing your round…**, with accessible
+  feedback shared by the Criteria, Status and Deck routes. Retry buttons are disabled while
+  recovery is pending. A confirmed submit is not followed by navigation based on stale state
+  when its recovery failed; it stays blocked until the latest state is recovered.
+- Room Closed / Room Expired from REST or matching socket events replace every Epic 2 screen
+  (Criteria, Status, Generating and Deck). Private state is cleared, later responses cannot
+  restore it, and Back to Home requires a user click. Local expiry also covers collection,
+  generation, No Match and finalized decks without waiting for the server's minute job.
+- Criteria Locked keeps a read-only form and a visible warning; unsupported selections produce
+  safe field errors without discarding entered choices. A later authoritative COLLECTING state
+  can unlock the form after failed generation; a failed recovery cannot unlock it.
+- Group Too Small has a distinct banner. Generation stays blocked and the current Host retains
+  the existing Cancel action; removed participants and their criteria are excluded. The new
+  banner does not add a Return to Lobby action that bypasses Cancel or round membership.
+- Saved versions recover after refresh/reconnect. Newer same-session tab updates preserve local
+  edits and offer Use Saved Version. Leave/session-ended cleanup works from every Epic 2 screen.
+  No create/join/save/submit is performed merely to recover a page.
+
+Prototype references: E2-11 Criteria locked, E2-13 Group too small, E1-10 Room expired,
+E1-12 Reconnecting and E1-15 Room closed. Current BA/contract rules take precedence over old
+prototype behavior, including late guests joining the room and waiting outside the round.
+
+### Check the integrated T15 behavior
+
+Use `VITE_USE_MOCK=true` and the T10 fixture setup. With a saved fixture session, open Lobby
+and click **Start Context Collection** as Host. Guests wait for Start and included members
+automatically enter Criteria. Fewer than three people disables Start with its reason.
+
+1. Save a partial draft and reload `/room/FIVE00/criteria`: saved choices return. Submit and
+   reload: recover to Status; an explicit `/criteria?edit=true` restores the edit view. Generate
+   and reload: recover to the same ordered deck. Recovery does not create another participant.
+2. Open the same draft session in two tabs. Make unsaved choices in tab A, save a different
+   draft in tab B, and verify A keeps its changes with an update/conflict message. Use Saved
+   Version in A: the saved values are loaded without silently overwriting B.
+3. For a UI-only reconnect simulation in the development console:
+
+   ```js
+   const { useContextStore } = await import('/src/stores/context.ts');
+   useContextStore.getState().setReconnecting(true);
+   // Verify the banner and disabled form/actions; then recover through mock REST:
+   useContextStore.getState().setReconnecting(false);
+   window.dispatchEvent(new Event('swipeat:mock:context-changed'));
+   ```
+
+   This simulates FE connection state, not real Wi-Fi loss or Socket.IO reconnection. The browser
+   verification also delayed/failed recovery requests to check that writes remain blocked and
+   unsaved values survive Retry. Actual network/grace-period behavior remains T17/QA.
+
+4. Use T14's paused-generation console fixture while viewing `/criteria?edit=true`: choices
+   remain visible but read-only. Check the warning and Back to Group Status at 375 px.
+5. Remove fixture guests from another browser tab until two remain. Public Status updates to
+   Group Too Small; Generate is disabled and the Host can use the existing confirmed Cancel.
+6. Run `npm test` for REST/socket terminal cases on every screen, local expiry, stale responses,
+   unsupported selections, reconnect recovery, same-session Leave and initial-load Retry guards.
+
+7. Open the same Host session in two tabs on Lobby; Start in one and check both enter Criteria.
+   Open Group Status and Cancel; both recover to Lobby, keep their sessions and can Start a
+   new round. A late participant remains waiting until Cancel/new Start. The waiting message
+   must not be kept merely because old navigation state contains a waiting reason.
+8. Transfer Host to a late participant using the existing Leave flow. The new Host gets
+   **View Group Status**, can Proceed/Cancel and still cannot retrieve the current round deck.
+9. `LobbyContextRecovery.test.tsx` exercises the real route hierarchy and both observers with
+   a controlled socket: exactly one factory call, no disconnect during Lobby/round transitions,
+   reconnect guards, new-round membership, late Start responses, safe Retry and terminal cleanup.
+   This verifies FE lifecycle behavior, not server grace timers or real Wi-Fi loss.
+10. While editing criteria, send repeated `lobby:state` / context presence events, or have
+    another participant save/submit criteria, and delay
+    the background state read. Choices must remain enabled and preserve every selection.
+    Reconnect must still block edits until recovery finishes, and generation must lock them
+    immediately. A stale context-recovery Lobby response must not replace a newer broadcast.
+    A brief failed background read must keep choices enabled and retry; repeated failures
+    must surface safe feedback. Closed/expired rooms must terminate immediately.
+
+T15 review follow-up preserves the merged T11 behavior while giving `watchContext` sole
+ownership of Lobby context events. `watchLobby` only attaches its optional legacy context
+listeners when callbacks are supplied; the Lobby supplies none, so a malformed context
+event reports once. Membership stays owned by `watchLobby`; private criteria and round
+recovery stay owned by `watchContext`.
+
+### Dependency and release verification
+
+- [x] Integrate merged PR21/PR22 behavior and room-level socket ownership.
+- [x] Add integrated recovery/permission/route/socket regression coverage.
+- [ ] Verify the combined T11/T15 CI and merged dev build after review.
+- [ ] Run physical-device, real-network/grace-period and real-BE checks in T17/QA.
+
+The FE follows contract v0.4.2, including `{ deck: null }` for Generate by a Host outside the
+round. Socket shapes are unchanged. Do not mark the task/release Done solely from mock tests:
+review, merged dependency verification and the agreed QA checks still apply.
+
+## Epic 2 real backend integration (T17)
+
+Run with `VITE_USE_MOCK=false` against the migrated, seeded BE and an exactly matching
+`FRONTEND_URL`. The [T17 integration guide](docs/epic2-integration.md) includes PowerShell
+setup using the BE repository defaults, optional local ports/database settings, an opt-in
+`VITEST_MAX_WORKERS` limit, and a repeatable `npm run test:integration:real` browser smoke
+check. The current contract reference is BE v0.5.0 (Spec v1.1); the recorded runtime checks
+cover implemented v0.4.3 behaviour. The guide identifies the remaining v0.5.0 work and
+records the five manual lifecycle checks separately from the automated smoke runner.
+
+Use the [Epic 2 demo script](docs/epic2-demo.md) for the Sprint review. Local smoke checks
+are separate from Vy's T20 Playwright suite and the final QA/release Definition of Done.
+T15 PR #18 is merged into `dev` as `13e0b6f`. T17 includes that merged baseline;
+the integration guide records the remaining QA and release checks.
+
+## End-to-end tests with Playwright (T20)
+
+Browser tests drive the real frontend and backend with one isolated browser per participant: `E2E_ENV=staging npm run test:playwright` (or against a local stack with `npm run test:playwright`). The scenarios, variables and known issues are in [`playwright/README.md`](playwright/README.md). `npm test` (Vitest) does not run them.
+
 ## Troubleshooting
 
 - **Blank page or `Invalid environment variables`** – `.env` has a wrong value; copy `.env.example` again.
