@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import * as votingApi from '../api/voting';
-import type { ParticipantVoteStatusDto } from '../api/types';
+import type { ParticipantVoteStatusDto, VotingStatusDto } from '../api/types';
 import * as ballotDraftLib from '../lib/ballot-draft';
 import { RoomTransportContext } from '../lib/room-transport';
 import { saveSession } from '../lib/session';
@@ -37,6 +37,23 @@ describe('VotingSubmittedPage', () => {
     isReconnecting: vi.fn().mockReturnValue(false),
     disconnect: vi.fn(),
   };
+
+  const createStatusFixture = (
+    roster: ParticipantVoteStatusDto[] = [
+      {
+        participantId: myParticipantId,
+        displayName: 'Quang Huy',
+        isHost: true,
+        status: 'SUBMITTED',
+      },
+    ],
+    roundId = 'round-1',
+    updatedAt = '2026-11-10T14:30:00.000Z',
+  ): VotingStatusDto => ({
+    roundId,
+    roster,
+    updatedAt,
+  });
 
   beforeEach(() => {
     localStorage.clear();
@@ -76,17 +93,9 @@ describe('VotingSubmittedPage', () => {
     );
   };
 
-  it('reuses shared transport, reconciles without infinite reconnect loop', async () => {
-    const mockRoster: ParticipantVoteStatusDto[] = [
-      {
-        participantId: myParticipantId,
-        displayName: 'Quang Huy',
-        isHost: true,
-        status: 'SUBMITTED',
-      },
-    ];
-
-    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(mockRoster);
+  it('reuses shared transport, consumes BE-shaped status {roundId, roster, updatedAt}, and reconciles without infinite reconnect loop', async () => {
+    const mockStatus = createStatusFixture();
+    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(mockStatus);
 
     renderPage();
 
@@ -117,33 +126,33 @@ describe('VotingSubmittedPage', () => {
   });
 
   it('fails closed on initial load: redirects to Lobby when own status is PENDING', async () => {
-    const pendingRoster: ParticipantVoteStatusDto[] = [
+    const pendingStatus = createStatusFixture([
       {
         participantId: myParticipantId,
         displayName: 'Quang Huy',
         isHost: true,
         status: 'PENDING',
       },
-    ];
+    ]);
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(pendingRoster);
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(pendingStatus);
 
     renderPage();
 
-    // Must navigate to the safest existing Lobby route, not a nonexistent route
+    // Must navigate to the safest existing Lobby route, not a nonexistent route (TODO T09)
     expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
   it('fails closed on initial load: redirects to Lobby when participant is absent from roster', async () => {
-    const rosterWithoutMe: ParticipantVoteStatusDto[] = [
+    const rosterWithoutMe = createStatusFixture([
       {
         participantId: 'other-participant-id',
         displayName: 'Other User',
         isHost: true,
         status: 'SUBMITTED',
       },
-    ];
+    ]);
 
     vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(rosterWithoutMe);
 
@@ -154,59 +163,18 @@ describe('VotingSubmittedPage', () => {
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
-  it('fails closed on socket update: redirects to Lobby if participant status changes to PENDING', async () => {
-    const submittedRoster: ParticipantVoteStatusDto[] = [
-      {
-        participantId: myParticipantId,
-        displayName: 'Quang Huy',
-        isHost: true,
-        status: 'SUBMITTED',
-      },
-    ];
-
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(submittedRoster);
-
-    renderPage();
-
-    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
-
-    // Now socket emits a roster update where current participant is PENDING
-    socketListeners['vote:status-changed']?.forEach((cb) =>
-      cb({
-        roster: [
-          {
-            participantId: myParticipantId,
-            displayName: 'Quang Huy',
-            isHost: true,
-            status: 'PENDING',
-          },
-        ],
-      }),
-    );
-
-    expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
-    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
-  });
-
   it('fails closed on socket update: redirects to Lobby if participant is removed from roster', async () => {
-    const submittedRoster: ParticipantVoteStatusDto[] = [
-      {
-        participantId: myParticipantId,
-        displayName: 'Quang Huy',
-        isHost: true,
-        status: 'SUBMITTED',
-      },
-    ];
-
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(submittedRoster);
+    const initialStatus = createStatusFixture();
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
 
     renderPage();
 
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    // Socket emits roster where current participant is absent
+    // Socket emits BE-shaped payload where current participant is absent
     socketListeners['vote:status-changed']?.forEach((cb) =>
       cb({
+        roundId: 'round-1',
         roster: [
           {
             participantId: 'other-user',
@@ -215,11 +183,41 @@ describe('VotingSubmittedPage', () => {
             status: 'SUBMITTED',
           },
         ],
+        updatedAt: '2026-11-10T14:31:00.000Z',
       }),
     );
 
     expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
+  });
+
+  it('preserves submitted status on socket update if payload carries PENDING (absorbing merge per BR-14, contract §4.2)', async () => {
+    const initialStatus = createStatusFixture();
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
+
+    renderPage();
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+
+    // Socket emits a status payload with PENDING for current user; absorbing merge preserves SUBMITTED
+    socketListeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roundId: 'round-1',
+        roster: [
+          {
+            participantId: myParticipantId,
+            displayName: 'Quang Huy',
+            isHost: true,
+            status: 'PENDING',
+          },
+        ],
+        updatedAt: '2026-11-10T14:31:00.000Z',
+      }),
+    );
+
+    // Submitted view is preserved; user does NOT get redirected to Lobby or see failure
+    expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(screen.queryByText('Lobby Page')).not.toBeInTheDocument();
   });
 
   it('maps terminal codes and expired/invalid 401 to terminal error state (not late-joiner)', async () => {
@@ -248,7 +246,7 @@ describe('VotingSubmittedPage', () => {
     expect(screen.queryByText('Round in Progress')).not.toBeInTheDocument();
   });
 
-  it('maps NOT_ROUND_PARTICIPANT / 403 to late-joiner error view', async () => {
+  it('maps NOT_ROUND_PARTICIPANT / 403 to late-joiner error view on initial load', async () => {
     vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValue(
       new ApiError('NOT_ROUND_PARTICIPANT', 'Not in round', 403),
     );
@@ -259,7 +257,7 @@ describe('VotingSubmittedPage', () => {
     expect(screen.getByText('Round in Progress')).toBeInTheDocument();
   });
 
-  it('maps DECK_INVALID to upstream-deck error view', async () => {
+  it('maps DECK_INVALID to upstream-deck error view on initial load', async () => {
     vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValue(
       new ApiError('DECK_INVALID', 'Places could not be loaded', 400),
     );
@@ -270,18 +268,24 @@ describe('VotingSubmittedPage', () => {
     expect(screen.getByText('Unable to Load Places')).toBeInTheDocument();
   });
 
-  it('regression: keeps truthful waiting/results transition when GET /voting/status returns 409 ROUND_NOT_READY after submission', async () => {
-    const submittedRoster: ParticipantVoteStatusDto[] = [
-      {
-        participantId: myParticipantId,
-        displayName: 'Quang Huy',
-        isHost: true,
-        status: 'SUBMITTED',
-      },
-    ];
+  it('handles first refresh in later Epic phase: 409 ROUND_NOT_READY preserves waiting view without false failure or pending claim', async () => {
+    // Initial load returns 409 ROUND_NOT_READY when page is refreshed in a later phase
+    vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValue(
+      new ApiError('ROUND_NOT_READY', 'Deck not ready for status query', 409),
+    );
 
-    // Initial load succeeds and establishes authoritative SUBMITTED status
-    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(submittedRoster);
+    renderPage();
+
+    // Must show truthful waiting view, avoiding false "Submission Failed" or redirect to Lobby as pending
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
+    expect(screen.queryByText('Submission Failed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Lobby Page')).not.toBeInTheDocument();
+  });
+
+  it('preserves truthful waiting transition when GET /voting/status returns 409 ROUND_NOT_READY after submission', async () => {
+    const initialStatus = createStatusFixture();
+    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
 
     renderPage();
 
@@ -305,50 +309,61 @@ describe('VotingSubmittedPage', () => {
     expect(screen.queryByText('Submission Failed')).not.toBeInTheDocument();
   });
 
-  it('regression: unrelated 409 reaches the appropriate error state while ROUND_NOT_READY remains waiting', async () => {
-    const submittedRoster: ParticipantVoteStatusDto[] = [
-      {
-        participantId: myParticipantId,
-        displayName: 'Quang Huy',
-        isHost: true,
-        status: 'SUBMITTED',
-      },
-    ];
-
-    // Initial load succeeds and establishes authoritative SUBMITTED status
-    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(submittedRoster);
+  it('once authoritative submission is known, background reconcile and network errors never replace Submitted screen with generic Submission Failed (BR-14, FR-24)', async () => {
+    const initialStatus = createStatusFixture();
+    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
 
     renderPage();
 
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    // Later reconnect / status call returns an unrelated 409 conflict error (NOT ROUND_NOT_READY)
-    getStatusSpy.mockRejectedValue(
-      new ApiError('VOTE_CONFLICT', 'Vote already recorded conflict', 409),
-    );
+    // 1. Simulate background network drop during reconcile
+    getStatusSpy.mockRejectedValue(new Error('Failed to fetch / network drop'));
 
-    // Simulate socket reconnect trigger
     socketListeners['disconnect']?.forEach((cb) => cb());
     socketListeners['connect']?.forEach((cb) => cb());
 
-    // Unrelated 409 must NOT be silently swallowed; must reach error state
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    // Must NOT replace the Submitted screen with Submission Failed
+    expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
+    expect(screen.queryByText('Submission Failed')).not.toBeInTheDocument();
+
+    // 2. Simulate 409 conflict or 500 server error during background reconcile
+    getStatusSpy.mockRejectedValue(new ApiError('VOTE_CONFLICT', 'Conflict during sync', 409));
+
+    socketListeners['connect']?.forEach((cb) => cb());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    // Must STILL keep Submitted screen
+    expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
+  });
+
+  it('once authoritative submission is known, terminal room/session errors still transition to terminal screen', async () => {
+    const initialStatus = createStatusFixture();
+    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
+
+    renderPage();
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+
+    // Simulate terminal 401 INVALID_SESSION during reconnect
+    getStatusSpy.mockRejectedValue(new ApiError('INVALID_SESSION', 'Session ended', 401));
+
+    socketListeners['connect']?.forEach((cb) => cb());
+
     expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
-    expect(screen.getByText('Submission Failed')).toBeInTheDocument();
+    expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
   it('handles room:closed socket event by clearing draft and transitioning to terminal error state (BR-18, FR-34)', async () => {
     const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
-    const mockRoster: ParticipantVoteStatusDto[] = [
-      {
-        participantId: myParticipantId,
-        displayName: 'Quang Huy',
-        isHost: true,
-        status: 'SUBMITTED',
-      },
-    ];
+    const initialStatus = createStatusFixture();
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(mockRoster);
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
 
     renderPage();
 
@@ -366,16 +381,9 @@ describe('VotingSubmittedPage', () => {
   });
 
   it('unmounts cleanly and removes socket listeners without disconnecting shared transport', async () => {
-    const mockRoster: ParticipantVoteStatusDto[] = [
-      {
-        participantId: myParticipantId,
-        displayName: 'Quang Huy',
-        isHost: true,
-        status: 'SUBMITTED',
-      },
-    ];
+    const initialStatus = createStatusFixture();
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(mockRoster);
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
 
     const { unmount } = renderPage();
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();

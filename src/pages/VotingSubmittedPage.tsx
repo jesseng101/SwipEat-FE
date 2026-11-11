@@ -58,8 +58,10 @@ export function VotingSubmittedPage() {
     const handleError = (err: unknown) => {
       if (isCancelled) return;
       setLoading(false);
+
       if (err instanceof ApiError) {
         // Inspect server error codes before broad HTTP statuses (Requirement 3)
+        // Terminal room or session errors:
         if (
           err.code === 'ROOM_CLOSED' ||
           err.code === 'ROOM_EXPIRED' ||
@@ -70,40 +72,72 @@ export function VotingSubmittedPage() {
           handleTerminal(err.code || 'INVALID_SESSION');
           return;
         }
+
+        // Eligibility errors (terminal for this participant in this round):
         if (err.code === 'NOT_A_PARTICIPANT' || err.code === 'NOT_ROUND_PARTICIPANT') {
           setErrorState({ kind: 'late-joiner', errorCode: err.code });
           return;
         }
-        if (err.code === 'ROUND_NOT_READY' && hasSubmittedRef.current) {
-          // Participant already reached Submitted and Epic 4 is beginning.
-          // Keep truthful waiting/results transition; do not show Submission Failed/Retry.
+
+        // Round transition / not ready handling:
+        if (err.code === 'ROUND_NOT_READY') {
+          // Follow-up dependency (T05 / T09):
+          // When a participant refreshes the submitted page during a later Epic phase (e.g. tallying or
+          // transitioning to Epic 4 results), GET /voting/status returns 409 ROUND_NOT_READY.
+          // At this point, the status roster is unavailable. To authoritatively verify whether this user
+          // submitted their ballot without false failure or pending claims, T05 must supply
+          // GET /voting/ballot/me.
+          // Until T05 is available, avoid falsely claiming the user is pending or failed:
+          // treat as submitted and waiting for results (BR-14, FR-24).
+          hasSubmittedRef.current = true;
           return;
         }
+
+        // Upstream deck errors on initial load:
         if (err.code === 'DECK_INVALID' || err.code === 'DECK_NOT_FOUND') {
-          setErrorState({ kind: 'upstream-deck', errorCode: err.code });
+          if (!hasSubmittedRef.current) {
+            setErrorState({ kind: 'upstream-deck', errorCode: err.code });
+          }
           return;
         }
+
+        // Once authoritative submission is known (hasSubmittedRef.current === true),
+        // background reconcile/network errors must never replace the Submitted screen
+        // with generic Submission Failed (BR-14, FR-24: submitted ballot is immutable).
+        // Only terminal room/session/eligibility errors above can change the screen.
+        // Preserve silent/quiet retry or waiting behavior otherwise.
+        if (hasSubmittedRef.current) {
+          return;
+        }
+
         setErrorState({ kind: 'rejected', errorCode: err.code });
       } else {
+        // Non-ApiError (e.g. network drop / connection error)
+        if (hasSubmittedRef.current) {
+          // Reconcile/network error in background: preserve Submitted screen silently
+          return;
+        }
         setErrorState({ kind: 'rejected', errorCode: 'NETWORK_ERROR' });
       }
     };
 
     async function initialize() {
       try {
-        const initialRoster = await getVotingStatus(roomCode!, session!.participantToken);
+        const status = await getVotingStatus(roomCode!, session!.participantToken);
         if (isCancelled) return;
 
         // Check authoritative acceptance: Fail closed. If participant is absent or not SUBMITTED,
         // redirect to the safest existing Lobby route (BR-14, BR-17, NFR-06)
-        const me = initialRoster.find((p) => p.participantId === session!.participantId);
+        // TODO (T09): Route non-submitted users to the Swipe/Review route when T09 provides it;
+        // current Lobby fallback is acceptable meanwhile.
+        const me = status.roster.find((p) => p.participantId === session!.participantId);
         if (me?.status !== 'SUBMITTED') {
           navigate(`/room/${roomCode}`, { replace: true });
           return;
         }
 
         hasSubmittedRef.current = true;
-        setRoster(initialRoster);
+        setRoster(status.roster);
         setLoading(false);
 
         // Reuse shared RoomConnectionBoundary transport; fallback to connectLobby only if standalone
@@ -115,11 +149,15 @@ export function VotingSubmittedPage() {
           socket,
           roomCode: roomCode!,
           token: session!.participantToken,
+          roundId: status.roundId,
+          initial: status,
           skipInitialConnect: false,
           onRoster: (updatedRoster) => {
             if (isCancelled) return;
             const myStatus = updatedRoster.find((p) => p.participantId === session!.participantId);
             if (myStatus?.status !== 'SUBMITTED') {
+              // TODO (T09): Route non-submitted users to the Swipe/Review route when T09 provides it;
+              // current Lobby fallback is acceptable meanwhile.
               navigate(`/room/${roomCode}`, { replace: true });
               return;
             }

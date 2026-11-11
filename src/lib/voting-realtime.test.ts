@@ -132,7 +132,11 @@ describe('watchVoteStatus', () => {
       },
     ];
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(serverRoster);
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({
+      roundId: 'round-abc',
+      roster: serverRoster,
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    });
 
     const onRoster = vi.fn();
     watchVoteStatus({
@@ -165,7 +169,11 @@ describe('watchVoteStatus', () => {
       },
     ];
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(serverRoster);
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({
+      roundId: 'round-abc',
+      roster: serverRoster,
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    });
 
     const onRoster = vi.fn();
     watchVoteStatus({

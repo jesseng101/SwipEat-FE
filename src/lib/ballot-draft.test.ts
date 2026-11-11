@@ -8,9 +8,10 @@ import {
   type BallotDraftScope,
 } from './ballot-draft';
 
-describe('ballot-draft (T10 / AC-05)', () => {
+describe('ballot-draft (T10 / AC-05 / BR-25 / Contract §6)', () => {
   const scope: BallotDraftScope = {
     roomCode: 'AB12CD',
+    roundId: 'round-1',
     participantId: 'p-1',
     deckId: 'deck-1',
     deckVersion: 1,
@@ -20,9 +21,9 @@ describe('ballot-draft (T10 / AC-05)', () => {
     localStorage.clear();
   });
 
-  it('generates key scoped by schema version, roomCode, participantId, deckId, and deckVersion', () => {
+  it('generates key scoped by schema version, roomCode, roundId, participantId, deckId, and deckVersion', () => {
     const key = getBallotDraftKey(scope);
-    expect(key).toBe('swipeat:ballot-draft:v1:AB12CD:p-1:deck-1:1');
+    expect(key).toBe('swipeat:ballot-draft:v1:AB12CD:round-1:p-1:deck-1:1');
   });
 
   it('saves and retrieves a valid ballot draft with LIKE and PASS actions', () => {
@@ -42,6 +43,7 @@ describe('ballot-draft (T10 / AC-05)', () => {
 
     const loaded = getBallotDraft(scope);
     expect(loaded).not.toBeNull();
+    expect(loaded?.roundId).toBe('round-1');
     expect(loaded?.deckId).toBe('deck-1');
     expect(loaded?.deckVersion).toBe(1);
     expect(loaded?.choices['place-1']).toEqual({ placeId: 'place-1', action: 'LIKE' });
@@ -53,8 +55,8 @@ describe('ballot-draft (T10 / AC-05)', () => {
     expect(loaded?.tabOwnerId).toBe('tab-123');
   });
 
-  it('deletes drafts from previous deck versions or decks on rematch to prevent silent reuse (AC-05.2)', () => {
-    // Save draft for deck 1 version 1
+  it('deletes drafts from previous deck versions or rounds on rematch to prevent silent reuse (AC-05.2, BR-25)', () => {
+    // Save draft for deck 1 version 1 in round 1
     saveBallotDraft(scope, {
       choices: { 'place-1': { placeId: 'place-1', action: 'LIKE' } },
       cursorIndex: 1,
@@ -62,6 +64,7 @@ describe('ballot-draft (T10 / AC-05)', () => {
 
     const deckV2Scope: BallotDraftScope = {
       roomCode: 'AB12CD',
+      roundId: 'round-1',
       participantId: 'p-1',
       deckId: 'deck-1',
       deckVersion: 2, // New deck version
@@ -75,12 +78,34 @@ describe('ballot-draft (T10 / AC-05)', () => {
     expect(localStorage.getItem(getBallotDraftKey(scope))).toBeNull();
   });
 
+  it('deletes drafts from previous rounds for same participant in same room', () => {
+    // Save draft in round 1
+    saveBallotDraft(scope, {
+      choices: { 'place-1': { placeId: 'place-1', action: 'LIKE' } },
+      cursorIndex: 1,
+    });
+
+    const round2Scope: BallotDraftScope = {
+      roomCode: 'AB12CD',
+      roundId: 'round-2', // New round
+      participantId: 'p-1',
+      deckId: 'deck-1',
+      deckVersion: 1,
+    };
+
+    // Loading round-2 draft should clean up round-1 draft
+    const round2Draft = getBallotDraft(round2Scope);
+    expect(round2Draft).toBeNull();
+    expect(localStorage.getItem(getBallotDraftKey(scope))).toBeNull();
+  });
+
   it('safely cleans up multiple stale drafts without skipping due to index mutation', () => {
     // Populate several older deck drafts for this participant
     for (let v = 1; v <= 5; v++) {
       saveBallotDraft(
         {
           roomCode: 'AB12CD',
+          roundId: 'round-1',
           participantId: 'p-1',
           deckId: 'deck-1',
           deckVersion: v,
@@ -93,6 +118,7 @@ describe('ballot-draft (T10 / AC-05)', () => {
 
     const currentScope: BallotDraftScope = {
       roomCode: 'AB12CD',
+      roundId: 'round-1',
       participantId: 'p-1',
       deckId: 'deck-1',
       deckVersion: 6,
@@ -104,6 +130,7 @@ describe('ballot-draft (T10 / AC-05)', () => {
     for (let v = 1; v <= 5; v++) {
       const oldKey = getBallotDraftKey({
         roomCode: 'AB12CD',
+        roundId: 'round-1',
         participantId: 'p-1',
         deckId: 'deck-1',
         deckVersion: v,
@@ -125,6 +152,7 @@ describe('ballot-draft (T10 / AC-05)', () => {
       JSON.stringify({
         version: 1,
         roomCode: 'AB12CD',
+        roundId: 'round-1',
         participantId: 'p-1',
         deckId: 'deck-1',
         deckVersion: 1,
@@ -145,6 +173,7 @@ describe('ballot-draft (T10 / AC-05)', () => {
       JSON.stringify({
         version: 1,
         roomCode: 'AB12CD',
+        roundId: 'round-1',
         participantId: 'p-1',
         deckId: 'deck-1',
         deckVersion: 2,
@@ -183,6 +212,7 @@ describe('ballot-draft (T10 / AC-05)', () => {
     saveBallotDraft(
       {
         roomCode: 'AB12CD',
+        roundId: 'round-1',
         participantId: 'p-2',
         deckId: 'deck-1',
         deckVersion: 1,
@@ -198,6 +228,7 @@ describe('ballot-draft (T10 / AC-05)', () => {
     expect(
       getBallotDraft({
         roomCode: 'AB12CD',
+        roundId: 'round-1',
         participantId: 'p-2',
         deckId: 'deck-1',
         deckVersion: 1,

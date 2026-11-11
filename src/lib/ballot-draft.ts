@@ -14,6 +14,7 @@ export type BallotChoice = z.infer<typeof ballotChoiceSchema>;
 export const ballotDraftSchema = z.object({
   version: z.literal(BALLOT_DRAFT_SCHEMA_VERSION),
   roomCode: z.string().min(1),
+  roundId: z.string().min(1),
   participantId: z.string().min(1),
   deckId: z.string().min(1),
   deckVersion: z.number().int().positive(),
@@ -30,19 +31,21 @@ export type BallotDraftInput = z.input<typeof ballotDraftSchema>;
 
 export interface BallotDraftScope {
   roomCode: string;
+  roundId: string;
   participantId: string;
   deckId: string;
   deckVersion: number;
 }
 
 export function getBallotDraftKey(scope: BallotDraftScope): string {
-  return `swipeat:ballot-draft:v${BALLOT_DRAFT_SCHEMA_VERSION}:${scope.roomCode.trim().toUpperCase()}:${scope.participantId}:${scope.deckId}:${scope.deckVersion}`;
+  return `swipeat:ballot-draft:v${BALLOT_DRAFT_SCHEMA_VERSION}:${scope.roomCode.trim().toUpperCase()}:${scope.roundId}:${scope.participantId}:${scope.deckId}:${scope.deckVersion}`;
 }
 
 const ROOM_PREFIX = 'swipeat:ballot-draft:';
 
 /**
  * Saves uncommitted ballot choices locally with validation (T10 / AC-05).
+ * Scoped by schema version, roomCode, roundId, participantId, deckId, and deckVersion (BR-25, FR-13, Contract §6).
  * Returns true if saved, or false if storage is disabled/quota exceeded (FR-15, AC-05.4).
  */
 export function saveBallotDraft(
@@ -50,7 +53,7 @@ export function saveBallotDraft(
   draft: Partial<
     Omit<
       BallotDraftInput,
-      'version' | 'roomCode' | 'participantId' | 'deckId' | 'deckVersion'
+      'version' | 'roomCode' | 'roundId' | 'participantId' | 'deckId' | 'deckVersion'
     >
   > & {
     choices: Record<string, BallotChoice>;
@@ -61,6 +64,7 @@ export function saveBallotDraft(
       ...draft,
       version: BALLOT_DRAFT_SCHEMA_VERSION,
       roomCode: scope.roomCode.trim().toUpperCase(),
+      roundId: scope.roundId,
       participantId: scope.participantId,
       deckId: scope.deckId,
       deckVersion: scope.deckVersion,
@@ -80,19 +84,24 @@ export function saveBallotDraft(
 }
 
 /**
- * Retrieves uncommitted ballot draft for a specific participant, deck, and deck version (AC-05.2).
- * Removes stale deck versions, corrupt, or mismatched drafts and returns null.
+ * Retrieves uncommitted ballot draft for a specific participant, round, deck, and deck version (AC-05.2, BR-25).
+ * Removes stale round/deck versions, corrupt, or mismatched drafts and returns null.
  */
 export function getBallotDraft(scope: BallotDraftScope): BallotDraft | null {
   const targetKey = getBallotDraftKey(scope);
   try {
-    // Clean up old deck/version drafts for this room + participant to prevent cross-round leakage (AC-05.2).
+    // Clean up old round/deck/version drafts for this room + participant to prevent cross-round leakage (AC-05.2).
     // Collect keys first before removing to never mutate localStorage during forward iteration.
-    const participantPrefix = `${ROOM_PREFIX}v${BALLOT_DRAFT_SCHEMA_VERSION}:${scope.roomCode.trim().toUpperCase()}:${scope.participantId}:`;
+    const roomUpper = scope.roomCode.trim().toUpperCase();
     const staleKeys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key && key.startsWith(participantPrefix) && key !== targetKey) {
+      if (
+        key &&
+        key.startsWith(`${ROOM_PREFIX}v${BALLOT_DRAFT_SCHEMA_VERSION}:${roomUpper}:`) &&
+        key.includes(`:${scope.participantId}:`) &&
+        key !== targetKey
+      ) {
         staleKeys.push(key);
       }
     }
@@ -118,6 +127,7 @@ export function getBallotDraft(scope: BallotDraftScope): BallotDraft | null {
     // Verify scope matches the loaded draft content
     if (
       parsed.data.roomCode !== scope.roomCode.trim().toUpperCase() ||
+      parsed.data.roundId !== scope.roundId ||
       parsed.data.participantId !== scope.participantId ||
       parsed.data.deckId !== scope.deckId ||
       parsed.data.deckVersion !== scope.deckVersion
