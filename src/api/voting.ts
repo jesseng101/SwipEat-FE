@@ -10,7 +10,9 @@ import {
 import type { AcceptedBallotDto, SubmitBallotBody } from './types';
 import { roomCodeSchema } from '../lib/validation';
 
-// Compatibility entry points for T14/T15; validation has one implementation.
+// Name-only migration exports, not compatibility with older DTO shapes. T14/T15
+// must rebase their consumers onto VotingEntryDto and {roundId, roster, updatedAt}.
+// Validation has one implementation.
 export * from './voting-schemas';
 
 export class BallotConflictError extends ApiError {

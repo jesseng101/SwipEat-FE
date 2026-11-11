@@ -48,6 +48,37 @@ async function open() {
   return { store, observer };
 }
 describe('T03 voting realtime lifecycle', () => {
+  it.each(['DECK_INVALID', 'ROUND_NOT_READY', 'DECK_MISMATCH'])(
+    'blocks an active deck after a definitive background %s response',
+    async (code) => {
+      const { store, observer } = await open();
+      store.getState().choose('place-1', 'LIKE');
+      server.use(
+        http.get(api, () =>
+          HttpResponse.json({ error: { code, message: 'private SQL' } }, { status: 409 }),
+        ),
+      );
+      await observer.refresh();
+      expect(store.getState().phase).toBe('ERROR');
+      expect(store.getState().error).toBe(code);
+      store.getState().choose('place-2', 'PASS');
+      expect(store.getState().choices).toEqual({ 'place-1': 'LIKE' });
+    },
+  );
+  it('passes a custom 503 to the non-blocking background failure path', async () => {
+    const { store, observer } = await open();
+    server.use(
+      http.get(api, () =>
+        HttpResponse.json(
+          { error: { code: 'HTTP_ERROR', message: 'private SQL' } },
+          { status: 503 },
+        ),
+      ),
+    );
+    await observer.refresh();
+    expect(store.getState().phase).toBe('SWIPE');
+    expect(store.getState().error).toBe('HTTP_ERROR');
+  });
   it('preserves a submitting vote on a failed refresh and recovers later acceptance', async () => {
     const { store, observer } = await open();
     for (const p of store.getState().entry!.places) store.getState().choose(p.placeId, 'PASS');

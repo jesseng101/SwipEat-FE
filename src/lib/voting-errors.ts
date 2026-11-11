@@ -24,6 +24,25 @@ export function votingErrorState(code: string) {
     ].includes(code)
   )
     return 'TERMINATED' as const;
-  if (code === 'ALREADY_SUBMITTED_CONFLICT') return 'SUBMITTED' as const;
+  // T13 must recover/validate the original own ballot before calling accept().
+  // A code alone is not an accepted-ballot response.
   return 'ERROR' as const;
+}
+
+export function isTransientVotingError(code: string, httpStatus?: number) {
+  if (
+    [
+      'DECK_INVALID',
+      'DECK_MISMATCH',
+      'ROUND_NOT_READY',
+      'INVALID_RESPONSE',
+      'INVALID_BALLOT',
+      'ALREADY_SUBMITTED_CONFLICT',
+    ].includes(code)
+  )
+    return false;
+  return (
+    ['NETWORK_ERROR', 'INTERNAL_ERROR', 'SUBMISSION_UNCONFIRMED', 'TIMEOUT'].includes(code) ||
+    (httpStatus !== undefined && httpStatus >= 500 && httpStatus <= 599)
+  );
 }

@@ -62,6 +62,27 @@ function open(path = `/room/${code}/vote`) {
   return { ...view, router };
 }
 describe('T03 vote route shells and Epic 2 handoff', () => {
+  it('leaves the Submitting shell after an unconfirmed submit without losing local choices', async () => {
+    await ready();
+    open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    act(() => {
+      const store = useVotingStore.getState();
+      for (const p of store.entry!.places) store.choose(p.placeId, 'PASS');
+      store.confirm();
+      store.submitting();
+    });
+    expect(screen.getByRole('heading', { name: 'Submitting your vote…' })).toBeInTheDocument();
+    act(() => {
+      const store = useVotingStore.getState();
+      store.submitFailed(store.scope!, 'SUBMISSION_UNCONFIRMED');
+    });
+    expect(screen.getByRole('heading', { name: 'Review your choices' })).toBeInTheDocument();
+    expect(screen.getByText(/Your submission has not been confirmed/)).toBeInTheDocument();
+    expect(Object.keys(useVotingStore.getState().choices)).toHaveLength(20);
+    expect(mockVotingStore.mine(code, token).myStatus).toBe('PENDING');
+  });
   it('keeps the deployed deck, demo notice and eligible list when the feature is disabled', async () => {
     await ready();
     env.enableEpic3Voting = false;

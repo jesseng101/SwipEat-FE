@@ -1204,17 +1204,24 @@ must be reset along with `mockVotingStore.reset()` for a clean fixture run.
   refresh restoration, disk cleanup or single-editor enforcement is implemented.
 - T05/T07 (Đức) still implements real Submit/Check Status and terminal events.
   Their contract shapes are available for MSW now; real integration is T17.
-- Proposed merge order: T03 (#40), then rebase T15 (#32) onto it, then T14 (#33).
-  This still needs Thy/Huy's agreement; this PR does not modify their branches.
+- Merge order confirmed by Thy's re-review of `e67593c`: T03 (#40), then rebase
+  T15 (#32) onto it, then T14 (#33). Their rebases/integration are still pending;
+  this PR does not modify their branches.
 - `src/api/types.ts` and `src/api/voting-schemas.ts` are the shared DTO/validation
   definitions. `src/api/voting.ts` re-exports schemas and aliases `getVotingEntry`
-  to `getVoting` so existing consumers can migrate without copying validators.
+  to `getVoting` for **names only**. These exports do not make #32/#33 compatible
+  as-is: consumers must use `roundId`/`me` on entry and the full timestamped status
+  object (`{roundId, roster, updatedAt}`), not an array. Rebase their implementations
+  and fixtures onto the shared contract rather than copying older validators.
 - `watchVoting` is the one route-level observer. The Zustand store alone owns
   roster ordering, absorbing Submitted status and membership. T15's presentational
   `VoteStatusPanel` should receive `roster` from the store. Do not merge a second
   `watchVoteStatus` observer or `mergeVoteRosters` implementation alongside it.
   T14's submitted screen should use the same route observer/store, not its own
   status fetch/socket lifecycle. Reconcile those overlapping files on their PRs.
+  Align #33's older `/voting` and `/voting/submitted` links with the canonical
+  `/room/:roomCode/vote` route when rebasing. Reuse a single shared price-level
+  validator once #32's `priceLevelSchema` is reconciled; do not keep competing enums.
 - T10 uses the contract section 6 `LocalVoteDraft` (`schemaVersion`,
   `choices: Record<string, BallotDecision>`, and scoped participant/round/deck identity). The provisional
   `ballot-draft.ts` in #33 is not the shared persistence implementation; T10 must
@@ -1223,8 +1230,19 @@ must be reset along with `mockVotingStore.reset()` for a clean fixture run.
   A newer socket roster cannot be replaced by an older REST snapshot or an
   untimestamped entry. Equal timestamps still have the BE-documented membership
   limitation; a monotonic BE revision is a separate coordinated change.
-- Background read failures preserve the active phase (including Confirm and
-  Submitting) and show a non-blocking notice. Initial load failures use Error.
+- Transient background read failures (network/timeout/5xx) preserve the active
+  phase, including Confirm and Submitting, and show a non-blocking notice. Initial
+  load failures and deterministic deck/round errors use blocking Error; choices
+  remain in memory until valid recovery or lifecycle cleanup.
+  T13 must call `submitFailed(scope, code, httpStatus?)` when its POST fails or times
+  out, rather than `fail()` (which is for background reads). A transient or invalid
+  ballot submit failure returns to Review with choices and Super Like intact;
+  deck/round/invalid-response failures block further editing. Accepted/terminated
+  votes and obsolete scopes cannot be unlocked by a late submit failure.
+  T13 owns Retry/Check Status UI and must explicitly recover and validate the own
+  original ballot from `BallotConflictError` or `GET /voting/ballot/me` before calling
+  `accept()`. `ALREADY_SUBMITTED_CONFLICT` alone does not map to Submitted; this
+  foundation does not claim that the conflict/submit coordinator is implemented.
   Visibility recovery skips a fresh snapshot for 30 seconds; reconnect and actual
   invalidation still reconcile. T09 controls must visibly disable/show syncing
   while `recovering` or `reconnecting`, matching the store's mutation guards.

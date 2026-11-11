@@ -10,6 +10,100 @@ beforeEach(() => {
   store.getState().recover(scope, votingEntry());
 });
 describe('T03 private voting state', () => {
+  function beginSubmit() {
+    for (const p of votingEntry().places) store.getState().choose(p.placeId, 'LIKE');
+    store.getState().superLike('place-1');
+    store.getState().confirm();
+    store.getState().submitting();
+  }
+  it.each(['SUBMISSION_UNCONFIRMED', 'NETWORK_ERROR', 'INTERNAL_ERROR', 'INVALID_BALLOT'])(
+    'returns to Review after submit %s with all choices and Super Like intact',
+    (code) => {
+      beginSubmit();
+      const choices = store.getState().choices;
+      store.getState().submitFailed(scope, code);
+      expect(store.getState()).toMatchObject({
+        phase: 'REVIEW',
+        choices,
+        superLikePlaceId: 'place-1',
+        error: code,
+        acceptedBallot: null,
+      });
+      store.getState().confirm();
+      expect(store.getState().phase).toBe('CONFIRM');
+    },
+  );
+  it('blocks invalid accepted responses instead of staying Submitting', () => {
+    beginSubmit();
+    const ballot = acceptedBallot();
+    ballot.choices.pop();
+    store.getState().accept(scope, ballot);
+    expect(store.getState().phase).toBe('ERROR');
+    expect(store.getState().error).toBe('INVALID_RESPONSE');
+    expect(Object.keys(store.getState().choices)).toHaveLength(12);
+    expect(store.getState().acceptedBallot).toBeNull();
+  });
+  it.each(['DECK_INVALID', 'ROUND_NOT_READY', 'DECK_MISMATCH'])(
+    'blocks edits for a definitive %s, even with an entry already loaded',
+    (code) => {
+      store.getState().choose('place-1', 'LIKE');
+      store.getState().fail(scope, code);
+      expect(store.getState().phase).toBe('ERROR');
+      store.getState().choose('place-2', 'PASS');
+      store.getState().undo();
+      store.getState().confirm();
+      expect(store.getState().choices).toEqual({ 'place-1': 'LIKE' });
+      expect(store.getState().cursor).toBe(1);
+      store.getState().recover(scope, votingEntry(), votingStatus());
+      expect(store.getState().phase).toBe('SWIPE');
+    },
+  );
+  it.each(['DECK_INVALID', 'ROUND_NOT_READY', 'DECK_MISMATCH', 'INVALID_RESPONSE'])(
+    'blocks a failed submit with %s without discarding its choices',
+    (code) => {
+      beginSubmit();
+      store.getState().submitFailed(scope, code);
+      expect(store.getState().phase).toBe('ERROR');
+      expect(Object.keys(store.getState().choices)).toHaveLength(12);
+    },
+  );
+  it('does not classify a conflict code as acceptance; T13 must supply the own accepted ballot', () => {
+    beginSubmit();
+    store.getState().submitFailed(scope, 'ALREADY_SUBMITTED_CONFLICT');
+    expect(store.getState().phase).toBe('ERROR');
+    expect(store.getState().acceptedBallot).toBeNull();
+    store.getState().accept(scope, acceptedBallot());
+    expect(store.getState().phase).toBe('SUBMITTED');
+    expect(store.getState().choices).toEqual({});
+  });
+  it('ignores stale submit failures after acceptance, termination or scope replacement', () => {
+    beginSubmit();
+    store.getState().accept(scope, acceptedBallot());
+    store.getState().submitFailed(scope, 'SUBMISSION_UNCONFIRMED');
+    expect(store.getState().phase).toBe('SUBMITTED');
+    store.getState().terminate(scope, 'ROOM_CLOSED');
+    store.getState().submitFailed(scope, 'NETWORK_ERROR');
+    expect(store.getState().phase).toBe('TERMINATED');
+    const replacement = { ...scope };
+    store.getState().activate(replacement);
+    store.getState().recover(replacement, votingEntry());
+    beginSubmit();
+    store.getState().submitFailed(scope, 'NETWORK_ERROR');
+    expect(store.getState().phase).toBe('SUBMITTING');
+  });
+  it('clears private choices on a terminal submit failure', () => {
+    beginSubmit();
+    store.getState().submitFailed(scope, 'ROOM_EXPIRED');
+    expect(store.getState().phase).toBe('TERMINATED');
+    expect(store.getState().entry).toBeNull();
+    expect(store.getState().choices).toEqual({});
+  });
+  it('keeps a custom 5xx background failure non-blocking but blocks a 4xx', () => {
+    store.getState().fail(scope, 'HTTP_ERROR', 503);
+    expect(store.getState().phase).toBe('SWIPE');
+    store.getState().fail(scope, 'HTTP_ERROR', 400);
+    expect(store.getState().phase).toBe('ERROR');
+  });
   it.each(['SWIPE', 'CONFIRM', 'SUBMITTING'] as const)(
     'keeps %s and local choices on a background read failure',
     (phase) => {

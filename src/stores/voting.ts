@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isTransientVotingError, votingErrorState } from '../lib/voting-errors';
 import type {
   AcceptedBallotDto,
   BallotDecision,
@@ -44,7 +45,10 @@ interface VotingState {
   status: (scope: VotingScope, snapshot: VotingStatusDto) => void;
   accept: (scope: VotingScope, ballot?: AcceptedBallotDto) => void;
   terminate: (scope: VotingScope, reason: string) => void;
-  fail: (scope: VotingScope, code: string) => void;
+  /** Background read failure; never completes or fails an in-flight POST. */
+  fail: (scope: VotingScope, code: string, httpStatus?: number) => void;
+  /** T13 calls this only when its submit request has failed or timed out. */
+  submitFailed: (scope: VotingScope, code: string, httpStatus?: number) => void;
   setConnection: (scope: VotingScope, reconnecting: boolean, recovering: boolean) => void;
   /** Local transitions only; UI gestures belong to T09, disk persistence/lease to T10/T11. */
   choose: (placeId: string, decision: BallotDecision) => void;
@@ -185,7 +189,8 @@ export function createVotingStore() {
         (ballot.choices.length !== current.entry.places.length ||
           current.entry.places.some((p) => !ballot.choices.some((c) => c.placeId === p.placeId)))
       ) {
-        get().fail(scope, 'INVALID_RESPONSE');
+        if (current.phase === 'SUBMITTING') get().submitFailed(scope, 'INVALID_RESPONSE');
+        else get().fail(scope, 'INVALID_RESPONSE');
         return;
       }
       set({
@@ -213,11 +218,32 @@ export function createVotingStore() {
           reconnecting: false,
         });
     },
-    fail: (scope, error) => {
+    fail: (scope, error, httpStatus) => {
       if (get().scope !== scope || ['TERMINATED', 'SUBMITTED'].includes(get().phase)) return;
-      // Failed background reads must not replace an active vote or an in-flight
-      // submission. Only the initial load uses the blocking error screen.
-      set({ error, ...(get().entry ? {} : { phase: 'ERROR' as const }) });
+      if (votingErrorState(error) === 'TERMINATED') {
+        get().terminate(scope, error);
+        return;
+      }
+      // Only transient background errors preserve the active phase. Invalid
+      // deck/round/response errors block further local mutations until recovery.
+      set({
+        error,
+        ...(get().entry && isTransientVotingError(error, httpStatus)
+          ? {}
+          : { phase: 'ERROR' as const }),
+      });
+    },
+    submitFailed: (scope, error, httpStatus) => {
+      const current = get();
+      if (current.scope !== scope || current.phase !== 'SUBMITTING') return;
+      if (votingErrorState(error) === 'TERMINATED') {
+        get().terminate(scope, error);
+        return;
+      }
+      // Preserve choices, cursor and Super Like. A later authoritative acceptance
+      // still locks the vote; uncertain delivery never implies rejection/acceptance.
+      const retryable = isTransientVotingError(error, httpStatus) || error === 'INVALID_BALLOT';
+      set({ error, phase: retryable ? (current.readOnly ? 'READ_ONLY' : 'REVIEW') : 'ERROR' });
     },
     setConnection: (scope, reconnecting, recovering) => {
       if (get().scope === scope && get().phase !== 'TERMINATED') set({ reconnecting, recovering });

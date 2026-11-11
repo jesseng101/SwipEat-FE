@@ -57,12 +57,12 @@ export function watchVoting({
     if (expiresAt <= Date.now()) store.getState().terminate(scope, 'ROOM_EXPIRED');
     else expiry = setTimeout(deadline, Math.min(expiresAt - Date.now(), 2_147_483_647));
   }
-  function report(code: string) {
+  function report(code: string, httpStatus?: number) {
     if (!own()) return;
     if (votingErrorState(code) === 'TERMINATED') {
       store.getState().terminate(scope, code);
       if (code === 'NOT_ROUND_PARTICIPANT') onWaiting?.();
-    } else store.getState().fail(scope, code);
+    } else store.getState().fail(scope, code, httpStatus);
   }
   async function refresh() {
     if (!valid() || store.getState().phase === 'TERMINATED') return;
@@ -105,6 +105,7 @@ export function watchVoting({
       if (valid() && stamp === revision && (!request.signal.aborted || timedOut))
         report(
           timedOut ? 'NETWORK_ERROR' : error instanceof ApiError ? error.code : 'INTERNAL_ERROR',
+          error instanceof ApiError ? error.status : undefined,
         );
     } finally {
       clearTimeout(timer);
