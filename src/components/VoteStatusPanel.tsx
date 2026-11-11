@@ -43,44 +43,88 @@ export function VoteStatusPanel({
     onOpenChange?.(open);
   };
 
-  // Real modal management using native <dialog> + showModal()
+  // Real modal management using native <dialog> + showModal() and cleanup focus restoration
   useEffect(() => {
-    if (variant !== 'drawer') return;
+    if (variant !== 'drawer' || !isDrawerOpen) return;
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    const trigger = triggerRef.current;
 
-    if (isDrawerOpen) {
+    if (dialog) {
       if (typeof dialog.showModal === 'function') {
         dialog.showModal();
       } else {
         dialog.setAttribute('open', '');
       }
-      closeButtonRef.current?.focus();
-    } else {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
     }
+
+    closeButtonRef.current?.focus();
+
+    return () => {
+      if (dialog) {
+        if (typeof dialog.close === 'function') {
+          dialog.close();
+        } else {
+          dialog.removeAttribute('open');
+        }
+      }
+      if (trigger && typeof trigger.focus === 'function' && trigger.isConnected) {
+        trigger.focus();
+      }
+    };
   }, [variant, isDrawerOpen]);
 
-  // Track status changes for screen reader announcement (FR-38, NFR-11)
+  // Track status & roster changes for screen reader announcement (FR-38, NFR-11)
   const [lastAnnouncement, setLastAnnouncement] = useState('');
+  const prevRosterRef = useRef<ParticipantVoteStatusDto[]>(roster);
   const prevSubmittedCountRef = useRef(submittedCount);
+  const isInitialMountRef = useRef(true);
 
   useEffect(() => {
-    if (prevSubmittedCountRef.current !== submittedCount) {
+    if (isInitialMountRef.current) {
+      isInitialMountRef.current = false;
+      prevRosterRef.current = roster;
       prevSubmittedCountRef.current = submittedCount;
+      return;
+    }
+
+    const prevRoster = prevRosterRef.current;
+    const prevSubmittedCount = prevSubmittedCountRef.current;
+
+    prevRosterRef.current = roster;
+    prevSubmittedCountRef.current = submittedCount;
+
+    const prevIds = new Set(prevRoster.map((p) => p.participantId));
+    const currentIds = new Set(roster.map((p) => p.participantId));
+    const leftParticipants = prevRoster.filter((p) => !currentIds.has(p.participantId));
+    const joinedParticipants = roster.filter((p) => !prevIds.has(p.participantId));
+
+    if (leftParticipants.length > 0) {
+      const firstLeft = leftParticipants[0];
+      const name =
+        leftParticipants.length === 1 && firstLeft
+          ? firstLeft.displayName
+          : `${leftParticipants.length} participants`;
+      setLastAnnouncement(
+        `${name} left the group. ${submittedCount} of ${totalCount} participants have submitted their vote.`,
+      );
+    } else if (joinedParticipants.length > 0) {
+      const firstJoined = joinedParticipants[0];
+      const name =
+        joinedParticipants.length === 1 && firstJoined
+          ? firstJoined.displayName
+          : `${joinedParticipants.length} participants`;
+      setLastAnnouncement(
+        `${name} joined the group. ${submittedCount} of ${totalCount} participants have submitted their vote.`,
+      );
+    } else if (submittedCount !== prevSubmittedCount) {
       setLastAnnouncement(
         `${submittedCount} of ${totalCount} participants have submitted their vote.`,
       );
     }
-  }, [submittedCount, totalCount]);
+  }, [roster, submittedCount, totalCount]);
 
   const handleCloseDrawer = () => {
     setOpen(false);
-    triggerRef.current?.focus();
   };
 
   const rosterList = (
@@ -211,12 +255,6 @@ export function VoteStatusPanel({
           onCancel={(e) => {
             e.preventDefault();
             handleCloseDrawer();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              handleCloseDrawer();
-            }
           }}
           onClick={(e) => {
             if (e.target === dialogRef.current) {

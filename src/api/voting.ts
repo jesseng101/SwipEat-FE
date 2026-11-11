@@ -2,7 +2,12 @@ import { z } from 'zod';
 
 import { ApiError, apiRequest } from './client';
 import { priceLevelSchema } from './context-schemas';
-import type { ParticipantVoteStatusDto, VotingEntryDto, VotingPlaceSnapshotDto } from './types';
+import type {
+  ParticipantVoteStatusDto,
+  VotingEntryDto,
+  VotingPlaceSnapshotDto,
+  VotingStatusDto,
+} from './types';
 import { roomCodeSchema } from '../lib/validation';
 
 export const participantVoteStatusSchema = z.object({
@@ -27,12 +32,22 @@ export const votingPlaceSnapshotSchema = z.object({
 }) satisfies z.ZodType<VotingPlaceSnapshotDto>;
 
 export const votingEntrySchema = z.object({
+  roundId: z.string().min(1),
   deckId: z.string().min(1),
   deckVersion: z.number().int().positive(),
+  me: z.object({
+    participantId: z.string().min(1),
+  }),
   places: z.array(votingPlaceSnapshotSchema),
   myStatus: z.enum(['PENDING', 'SUBMITTED']),
   roster: votingRosterSchema,
 }) satisfies z.ZodType<VotingEntryDto>;
+
+export const votingStatusSchema = z.object({
+  roundId: z.string().min(1),
+  roster: votingRosterSchema,
+  updatedAt: z.iso.datetime(),
+}) satisfies z.ZodType<VotingStatusDto>;
 
 function roomVotingPath(roomCode: string): string {
   const parsed = roomCodeSchema.safeParse(roomCode.trim().toUpperCase());
@@ -64,10 +79,10 @@ export function getVotingStatus(
   roomCode: string,
   token: string,
   signal?: AbortSignal,
-): Promise<ParticipantVoteStatusDto[]> {
-  return apiRequest<ParticipantVoteStatusDto[]>(`${roomVotingPath(roomCode)}/status`, {
+): Promise<VotingStatusDto> {
+  return apiRequest<VotingStatusDto>(`${roomVotingPath(roomCode)}/status`, {
     token,
     signal,
-    schema: votingRosterSchema,
+    schema: votingStatusSchema,
   });
 }

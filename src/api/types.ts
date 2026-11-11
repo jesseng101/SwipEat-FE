@@ -341,13 +341,21 @@ export interface VotingPlaceSnapshotDto {
 }
 
 export interface VotingEntryDto {
+  roundId: string;
   deckId: string;
   deckVersion: number;
+  me: {
+    participantId: string;
+  };
   places: VotingPlaceSnapshotDto[];
   myStatus: VotingParticipantStatus;
   roster: ParticipantVoteStatusDto[];
 }
 
-export interface VoteStatusChangedPayload {
+export interface VotingStatusDto {
+  roundId: string;
   roster: ParticipantVoteStatusDto[];
+  updatedAt: string;
 }
+
+export type VoteStatusChangedPayload = VotingStatusDto;

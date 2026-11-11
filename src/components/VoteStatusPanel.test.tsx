@@ -1,8 +1,36 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { ParticipantVoteStatusDto } from '../api/types';
 import { VoteStatusPanel } from './VoteStatusPanel';
+
+const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
+
+beforeAll(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true,
+    value: vi.fn(function (this: HTMLDialogElement) {
+      this.open = true;
+    }),
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+    configurable: true,
+    value: vi.fn(function (this: HTMLDialogElement) {
+      this.open = false;
+    }),
+  });
+});
+
+afterAll(() => {
+  for (const [key, descriptor] of [
+    ['showModal', showModal],
+    ['close', close],
+  ] as const) {
+    if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, key, descriptor);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, key);
+  }
+});
 
 const mockRoster: ParticipantVoteStatusDto[] = [
   {
@@ -65,7 +93,7 @@ describe('VoteStatusPanel (WF-06 Group Vote Status)', () => {
   });
 
   describe('Drawer variant', () => {
-    it('renders trigger button and opens drawer on click', () => {
+    it('renders trigger button and opens drawer on click with native showModal', () => {
       render(<VoteStatusPanel roster={mockRoster} myParticipantId="p-2" variant="drawer" />);
 
       // Drawer is initially closed
@@ -82,13 +110,14 @@ describe('VoteStatusPanel (WF-06 Group Vote Status)', () => {
       // Drawer is open
       const drawer = screen.getByTestId('vote-status-drawer');
       expect(drawer).toBeInTheDocument();
+      expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled();
       expect(screen.getByTestId('drawer-summary')).toHaveTextContent(
         '2 of 3 participants have submitted',
       );
       expect(screen.getByText('Quang Huy')).toBeInTheDocument();
     });
 
-    it('closes drawer on close button click and restores focus to trigger button', () => {
+    it('closes drawer on close button click and restores focus to trigger button via cleanup', () => {
       render(<VoteStatusPanel roster={mockRoster} variant="drawer" />);
 
       const trigger = screen.getByTestId('vote-status-drawer-trigger');
@@ -101,12 +130,13 @@ describe('VoteStatusPanel (WF-06 Group Vote Status)', () => {
       const closeBtn = screen.getByTestId('vote-status-drawer-close');
       fireEvent.click(closeBtn);
 
-      // Drawer closed
+      // Drawer closed, dialog.close was called in effect cleanup, focus restored
       expect(screen.queryByTestId('vote-status-drawer')).not.toBeInTheDocument();
+      expect(HTMLDialogElement.prototype.close).toHaveBeenCalled();
       expect(trigger).toHaveFocus();
     });
 
-    it('closes drawer on Escape key and restores focus to trigger button', () => {
+    it('closes drawer on dialog cancel event (Escape) and restores focus to trigger button', () => {
       render(<VoteStatusPanel roster={mockRoster} variant="drawer" />);
 
       const trigger = screen.getByTestId('vote-status-drawer-trigger');
@@ -114,9 +144,11 @@ describe('VoteStatusPanel (WF-06 Group Vote Status)', () => {
       fireEvent.click(trigger);
 
       const drawer = screen.getByTestId('vote-status-drawer');
-      fireEvent.keyDown(drawer, { key: 'Escape' });
+      // Native <dialog> triggers onCancel upon Escape key; tested directly via cancel event
+      fireEvent(drawer, new Event('cancel', { cancelable: true }));
 
       expect(screen.queryByTestId('vote-status-drawer')).not.toBeInTheDocument();
+      expect(HTMLDialogElement.prototype.close).toHaveBeenCalled();
       expect(trigger).toHaveFocus();
     });
   });
@@ -139,6 +171,44 @@ describe('VoteStatusPanel (WF-06 Group Vote Status)', () => {
       expect(screen.getByTestId('vote-status-summary')).toHaveTextContent('3 of 3 submitted');
       expect(
         screen.getByText('3 of 3 participants have submitted their vote.', {
+          selector: '.sr-only',
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it('announces polite message when a participant leaves the roster', () => {
+      const { rerender } = render(<VoteStatusPanel roster={mockRoster} variant="inline" />);
+
+      // Participant 3 (Bao Tran) leaves
+      const rosterAfterLeave = mockRoster.filter((p) => p.participantId !== 'p-3');
+
+      rerender(<VoteStatusPanel roster={rosterAfterLeave} variant="inline" />);
+
+      expect(
+        screen.getByText('Bao Tran left the group. 1 of 2 participants have submitted their vote.', {
+          selector: '.sr-only',
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it('announces polite message when a participant joins the roster', () => {
+      const { rerender } = render(<VoteStatusPanel roster={mockRoster} variant="inline" />);
+
+      // New participant joins
+      const rosterAfterJoin: ParticipantVoteStatusDto[] = [
+        ...mockRoster,
+        {
+          participantId: 'p-4',
+          displayName: 'Minh',
+          isHost: false,
+          status: 'PENDING',
+        },
+      ];
+
+      rerender(<VoteStatusPanel roster={rosterAfterJoin} variant="inline" />);
+
+      expect(
+        screen.getByText('Minh joined the group. 2 of 4 participants have submitted their vote.', {
           selector: '.sr-only',
         }),
       ).toBeInTheDocument();

@@ -5,6 +5,7 @@ import {
   votingEntrySchema,
   votingPlaceSnapshotSchema,
   votingRosterSchema,
+  votingStatusSchema,
 } from './voting';
 
 describe('voting API schemas (Epic 3 Contract Alignment)', () => {
@@ -69,10 +70,14 @@ describe('voting API schemas (Epic 3 Contract Alignment)', () => {
     expect(() => votingPlaceSnapshotSchema.parse(missingDistance)).toThrow();
   });
 
-  it('validates full voting entry response without top-level status field', () => {
+  it('validates full voting entry response matching BE contract v0.2.x', () => {
     const entry = {
+      roundId: '5e1d7c3a-0b2f-4c8e-9d61-0123456789ab',
       deckId: 'deck-123',
       deckVersion: 1,
+      me: {
+        participantId: 'p-1',
+      },
       places: [
         {
           placeId: 'pl-1',
@@ -109,11 +114,112 @@ describe('voting API schemas (Epic 3 Contract Alignment)', () => {
 
   it('requires myStatus and deckVersion in votingEntrySchema', () => {
     const missingMyStatus = {
+      roundId: 'round-1',
       deckId: 'deck-123',
       deckVersion: 1,
+      me: { participantId: 'p-1' },
       places: [],
       roster: [],
     };
     expect(() => votingEntrySchema.parse(missingMyStatus)).toThrow();
+
+    const missingDeckVersion = {
+      roundId: 'round-1',
+      deckId: 'deck-123',
+      me: { participantId: 'p-1' },
+      places: [],
+      myStatus: 'PENDING',
+      roster: [],
+    };
+    expect(() => votingEntrySchema.parse(missingDeckVersion)).toThrow();
+  });
+
+  it('validates voting status response with roundId and updatedAt', () => {
+    const statusPayload = {
+      roundId: 'round-abc',
+      roster: [
+        {
+          participantId: 'p-1',
+          displayName: 'Host User',
+          isHost: true,
+          status: 'SUBMITTED',
+        },
+      ],
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    };
+
+    expect(votingStatusSchema.parse(statusPayload)).toEqual(statusPayload);
+  });
+
+  it('rejects voting status missing required roundId or updatedAt', () => {
+    const missingRoundId = {
+      roster: [],
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    };
+    expect(() => votingStatusSchema.parse(missingRoundId)).toThrow();
+
+    const missingUpdatedAt = {
+      roundId: 'round-1',
+      roster: [],
+    };
+    expect(() => votingStatusSchema.parse(missingUpdatedAt)).toThrow();
+  });
+
+  it('rejects voting status with invalid ISO datetime updatedAt', () => {
+    const invalidFormats = [
+      'not-a-datetime',
+      '2026-11-99',
+      '',
+      '1234567890',
+      '2026-11-10 14:30:00',
+    ];
+
+    for (const invalidUpdatedAt of invalidFormats) {
+      expect(() =>
+        votingStatusSchema.parse({
+          roundId: 'round-1',
+          roster: [],
+          updatedAt: invalidUpdatedAt,
+        }),
+      ).toThrow();
+    }
+  });
+
+  it('accepts valid ISO datetime formats for updatedAt in voting status', () => {
+    const validFormats = [
+      '2026-11-10T14:30:00.000Z',
+      '2026-11-10T14:30:00Z',
+    ];
+
+    for (const validUpdatedAt of validFormats) {
+      const parsed = votingStatusSchema.parse({
+        roundId: 'round-1',
+        roster: [],
+        updatedAt: validUpdatedAt,
+      });
+      expect(parsed.updatedAt).toBe(validUpdatedAt);
+    }
+  });
+
+  it('rejects voting entry missing required roundId or me', () => {
+    const missingRoundId = {
+      deckId: 'deck-123',
+      deckVersion: 1,
+      me: { participantId: 'p-1' },
+      places: [],
+      myStatus: 'PENDING',
+      roster: [],
+    };
+    expect(() => votingEntrySchema.parse(missingRoundId)).toThrow();
+
+    const missingMe = {
+      roundId: 'round-1',
+      deckId: 'deck-123',
+      deckVersion: 1,
+      places: [],
+      myStatus: 'PENDING',
+      roster: [],
+    };
+    expect(() => votingEntrySchema.parse(missingMe)).toThrow();
   });
 });
