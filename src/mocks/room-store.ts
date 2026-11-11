@@ -356,6 +356,16 @@ export class MockRoomStore {
     };
   }
 
+  /** Internal mock auth; responses still expose only the caller's own identity. */
+  participantFor(input: string, token: string | null) {
+    return this.authenticatedRoom(input, token).participant.dto;
+  }
+
+  /** Generation must check availability without rejecting a full room. */
+  availableForContext(input: string) {
+    return this.roomDto(this.availableRoom(this.normalizedCode(input)));
+  }
+
   leave(input: string, token: string | null, body: LeaveRoomBody): void {
     const { room, participant } = this.authenticatedRoom(input, token);
     if (participant.dto.role === 'HOST') {

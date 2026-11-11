@@ -22,6 +22,9 @@ const onError = vi.fn();
 const onSessionEnded = vi.fn();
 const onReconnecting = vi.fn();
 const onNotice = vi.fn();
+const onContextStarted = vi.fn();
+const onContextCancelled = vi.fn();
+const onSync = vi.fn();
 beforeEach(async () => {
   localStorage.clear();
   mockRoomStore.reset();
@@ -45,6 +48,9 @@ function start() {
     onSessionEnded,
     onReconnecting,
     onNotice,
+    onContextStarted,
+    onContextCancelled,
+    onSync,
   });
   return stop;
 }
@@ -268,5 +274,38 @@ describe('Lobby realtime lifecycle', () => {
     socket.ack(state);
     document.dispatchEvent(new Event('visibilitychange'));
     expect(socket.emit).toHaveBeenCalledTimes(2);
+  });
+  it('forwards valid context:started payload to onContextStarted callback', () => {
+    start();
+    const status = {
+      round: { roundNo: 1, phase: 'COLLECTING' as const, startedAt: '2026-10-22T00:00:00Z' },
+      participants: [
+        {
+          participantId: session.participantId,
+          nickname: 'Host',
+          role: 'HOST' as const,
+          criteriaStatus: 'NOT_STARTED' as const,
+          connectionStatus: 'CONNECTED' as const,
+        },
+      ],
+      totalCount: 1,
+      submittedCount: 0,
+      pendingCount: 1,
+      canGenerate: false,
+      requiresConfirmation: false,
+      blockingReason: 'TOO_FEW_PARTICIPANTS' as const,
+    };
+    socket.server('context:started', { status });
+    expect(onContextStarted).toHaveBeenCalledWith({ status });
+  });
+  it('forwards valid context:cancelled payload to onContextCancelled callback', () => {
+    start();
+    socket.server('context:cancelled', { roundNo: 1 });
+    expect(onContextCancelled).toHaveBeenCalledWith({ roundNo: 1 });
+  });
+  it('calls onSync callback when socket sync is triggered', () => {
+    start();
+    socket.server('connect');
+    expect(onSync).toHaveBeenCalled();
   });
 });
