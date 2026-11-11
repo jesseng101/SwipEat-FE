@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { PlaceCard, type PlaceCardData } from './PlaceCard';
+import { PlaceDetailsDialog } from './PlaceDetailsDialog';
 
 const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
 const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
@@ -36,13 +37,11 @@ const samplePlace: PlaceCardData = {
   rank: 1,
   name: 'Pho 24 Saigon',
   photoUrl: 'https://example.com/photos/pho24.jpg',
-  image: 'https://example.com/photos/pho24.jpg',
   menuPreview: 'Pho Bo, Pho Ga, Cha Gio, Goi Cuon',
   address: '123 Nguyen Hue, Ben Nghe, District 1, HCMC',
   priceLevel: 'BUDGET',
   rating: 4.6,
   distanceKm: 1.2,
-  estimatedDistance: 1.2,
   menuUrl: 'https://example.com/menu/pho24',
   cuisineTags: ['VIETNAMESE'],
   dietarySupportTags: ['HALAL', 'GLUTEN_FREE'],
@@ -54,13 +53,11 @@ const secondPlace: PlaceCardData = {
   rank: 2,
   name: 'Pizza 4P’s',
   photoUrl: 'https://example.com/photos/pizza4ps.jpg',
-  image: 'https://example.com/photos/pizza4ps.jpg',
   menuPreview: 'Burrata Pizza, Crab Pasta',
   address: '8/15 Le Thanh Ton, District 1, HCMC',
   priceLevel: 'PREMIUM',
   rating: 4.9,
   distanceKm: 2.5,
-  estimatedDistance: 2.5,
 };
 
 describe('PlaceCard component', () => {
@@ -70,7 +67,9 @@ describe('PlaceCard component', () => {
 
   describe('Snapshot fields & Progress', () => {
     it('renders all complete snapshot fields properly with polite live region announcement', () => {
-      render(<PlaceCard place={samplePlace} currentIndex={0} totalCards={10} />);
+      const { container } = render(
+        <PlaceCard place={samplePlace} currentIndex={0} totalCards={10} />,
+      );
 
       // Name & Address
       expect(screen.getByTestId('place-name')).toHaveTextContent('Pho 24 Saigon');
@@ -91,13 +90,16 @@ describe('PlaceCard component', () => {
       expect(screen.getByTestId('place-price')).toHaveTextContent('Budget ($)');
       expect(screen.getByTestId('place-rating')).toHaveTextContent('4.6 ★');
 
-      // Progress: "Card i of N" with role="status" (FR-38, NFR-11)
+      // Progress: visible badge has NO duplicate role="status" or aria-label (FR-38, NFR-11)
       const progress = screen.getByTestId('place-progress');
       expect(progress).toHaveTextContent('Card 1 of 10');
-      expect(progress).toHaveAttribute('role', 'status');
+      expect(progress).not.toHaveAttribute('role');
+      expect(progress).not.toHaveAttribute('aria-label');
 
-      // Live region announcement
-      expect(screen.getByText('Card 1 of 10: Pho 24 Saigon')).toBeInTheDocument();
+      // Single polite live region announcement when card advances
+      const liveRegions = container.querySelectorAll('[aria-live="polite"]');
+      expect(liveRegions).toHaveLength(1);
+      expect(liveRegions[0]).toHaveTextContent('Card 1 of 10: Pho 24 Saigon');
     });
   });
 
@@ -122,12 +124,10 @@ describe('PlaceCard component', () => {
         name: 'Mystery Diner',
         address: 'Unknown St',
         photoUrl: '',
-        image: '',
         menuPreview: '',
         priceLevel: null,
         rating: null,
         distanceKm: 0,
-        estimatedDistance: 0,
       };
 
       render(<PlaceCard place={undefinedFieldsPlace} currentIndex={0} totalCards={1} />);
@@ -143,23 +143,29 @@ describe('PlaceCard component', () => {
       const noPhotoPlace: PlaceCardData = {
         ...samplePlace,
         photoUrl: '',
-        image: '',
       };
 
       render(<PlaceCard place={noPhotoPlace} currentIndex={0} totalCards={5} />);
 
       const placeholder = screen.getByTestId('place-image-placeholder');
       expect(placeholder).toBeInTheDocument();
-      expect(
-        screen.getByAltText(`Photo not available for ${noPhotoPlace.name}`),
-      ).toBeInTheDocument();
+      expect(placeholder).toHaveAttribute('role', 'img');
+      expect(placeholder).toHaveAttribute(
+        'aria-label',
+        `Photo not available for ${noPhotoPlace.name}`,
+      );
+
+      // Inner icon is decorative
+      const icon = placeholder.querySelector('img');
+      expect(icon).toHaveAttribute('alt', '');
+      expect(icon).toHaveAttribute('aria-hidden', 'true');
 
       // Controls stay usable
       const viewDetailsBtn = screen.getByTestId('view-details-button');
       expect(viewDetailsBtn).toBeEnabled();
     });
 
-    it('shows neutral placeholder with alt text when image fails to load (onError)', () => {
+    it('shows neutral placeholder with accessible label when image fails to load (onError)', () => {
       render(<PlaceCard place={samplePlace} currentIndex={0} totalCards={5} />);
 
       const img = screen.getByTestId('place-image');
@@ -168,11 +174,19 @@ describe('PlaceCard component', () => {
       // Simulate image load error
       fireEvent.error(img);
 
-      // Neutral placeholder is shown
-      expect(screen.getByTestId('place-image-placeholder')).toBeInTheDocument();
-      expect(
-        screen.getByAltText(`Photo not available for ${samplePlace.name}`),
-      ).toBeInTheDocument();
+      // Neutral placeholder is shown with single accessible label on container
+      const placeholder = screen.getByTestId('place-image-placeholder');
+      expect(placeholder).toBeInTheDocument();
+      expect(placeholder).toHaveAttribute('role', 'img');
+      expect(placeholder).toHaveAttribute(
+        'aria-label',
+        `Photo not available for ${samplePlace.name}`,
+      );
+
+      // Inner icon is decorative
+      const icon = placeholder.querySelector('img');
+      expect(icon).toHaveAttribute('alt', '');
+      expect(icon).toHaveAttribute('aria-hidden', 'true');
 
       // Controls stay usable
       const viewDetailsBtn = screen.getByTestId('view-details-button');
@@ -199,11 +213,14 @@ describe('PlaceCard component', () => {
         vi.advanceTimersByTime(200);
       });
 
-      // Now the neutral placeholder with alt text is rendered
-      expect(screen.getByTestId('place-image-placeholder')).toBeInTheDocument();
-      expect(
-        screen.getByAltText(`Photo not available for ${samplePlace.name}`),
-      ).toBeInTheDocument();
+      // Now the neutral placeholder with accessible label is rendered
+      const placeholder = screen.getByTestId('place-image-placeholder');
+      expect(placeholder).toBeInTheDocument();
+      expect(placeholder).toHaveAttribute('role', 'img');
+      expect(placeholder).toHaveAttribute(
+        'aria-label',
+        `Photo not available for ${samplePlace.name}`,
+      );
 
       // Controls stay usable
       const viewDetailsBtn = screen.getByTestId('view-details-button');
@@ -316,10 +333,19 @@ describe('PlaceCard component', () => {
       // Details dialog image fallback on error (BR-29, FR-37, VE-21)
       const modalImg = screen.getByTestId('modal-place-image');
       fireEvent.error(modalImg);
-      expect(screen.getByTestId('modal-image-placeholder')).toBeInTheDocument();
-      expect(
-        screen.getByAltText(`Photo not available for ${samplePlace.name}`),
-      ).toBeInTheDocument();
+
+      const placeholder = screen.getByTestId('modal-image-placeholder');
+      expect(placeholder).toBeInTheDocument();
+      expect(placeholder).toHaveAttribute('role', 'img');
+      expect(placeholder).toHaveAttribute(
+        'aria-label',
+        `Photo not available for ${samplePlace.name}`,
+      );
+
+      // Inner icon is decorative
+      const icon = placeholder.querySelector('img');
+      expect(icon).toHaveAttribute('alt', '');
+      expect(icon).toHaveAttribute('aria-hidden', 'true');
     });
 
     it('closing details modal returns focus to trigger without altering card or order (AC-02.3)', () => {
@@ -360,7 +386,7 @@ describe('PlaceCard component', () => {
       expect(trigger).toHaveFocus();
     });
 
-    it('can be closed via Escape key and returns focus to trigger', () => {
+    it('can be closed via native dialog cancel (Escape) and returns focus to trigger', () => {
       render(<PlaceCard place={samplePlace} currentIndex={0} totalCards={1} />);
 
       const trigger = screen.getByTestId('view-details-button');
@@ -369,14 +395,84 @@ describe('PlaceCard component', () => {
       const modal = screen.getByTestId('place-details-modal');
       expect(modal).toBeInTheDocument();
 
-      // Press Escape
-      fireEvent.keyDown(modal, { key: 'Escape' });
+      // Native dialog cancel event (triggered by Escape on native modal dialogs)
+      fireEvent(modal, new Event('cancel', { bubbles: false, cancelable: true }));
 
       // Modal is closed
       expect(screen.queryByTestId('place-details-modal')).not.toBeInTheDocument();
 
       // Focus returns to trigger
       expect(trigger).toHaveFocus();
+    });
+
+    it('can be closed by clicking the backdrop and returns focus to trigger', () => {
+      render(<PlaceCard place={samplePlace} currentIndex={0} totalCards={1} />);
+
+      const trigger = screen.getByTestId('view-details-button');
+      fireEvent.click(trigger);
+
+      const modal = screen.getByTestId('place-details-modal');
+      expect(modal).toBeInTheDocument();
+
+      // Click on dialog backdrop
+      fireEvent.click(modal);
+
+      expect(screen.queryByTestId('place-details-modal')).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus();
+    });
+
+    // Acceptance criterion 1 regression test:
+    // "render card -> image load -> wait >3s -> open dialog"
+    it('shows real image and not placeholder when opened more than 3 seconds after image loaded', () => {
+      vi.useFakeTimers();
+
+      render(<PlaceCard place={samplePlace} currentIndex={0} totalCards={5} />);
+
+      // 1. Card renders with image loading
+      const cardImg = screen.getByTestId('place-image');
+      expect(cardImg).toBeInTheDocument();
+
+      // 2. Card image loads successfully
+      fireEvent.load(cardImg);
+
+      // 3. Wait > 3 seconds (e.g. 5 seconds)
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+
+      // Card image is still loaded and not placeholder
+      expect(screen.getByTestId('place-image')).toBeInTheDocument();
+      expect(screen.queryByTestId('place-image-placeholder')).not.toBeInTheDocument();
+
+      // 4. Open View Details modal
+      const viewDetailsBtn = screen.getByTestId('view-details-button');
+      fireEvent.click(viewDetailsBtn);
+
+      // 5. Modal is open and shows real image, NOT a timeout placeholder
+      expect(screen.getByTestId('place-details-modal')).toBeInTheDocument();
+      expect(screen.getByTestId('modal-place-image')).toBeInTheDocument();
+      expect(screen.queryByTestId('modal-image-placeholder')).not.toBeInTheDocument();
+
+      vi.useRealTimers();
+    });
+
+    it('does not run image fallback timer while dialog is closed', () => {
+      vi.useFakeTimers();
+
+      render(<PlaceDetailsDialog place={samplePlace} isOpen={false} onClose={() => {}} />);
+
+      // Modal is not in the document
+      expect(screen.queryByTestId('place-details-modal')).not.toBeInTheDocument();
+
+      // Advance time by 5 seconds
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+
+      // Modal remains unmounted and no timers caused background updates
+      expect(screen.queryByTestId('place-details-modal')).not.toBeInTheDocument();
+
+      vi.useRealTimers();
     });
   });
 });

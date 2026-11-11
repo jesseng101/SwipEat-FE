@@ -333,13 +333,11 @@ export interface VotingPlaceSnapshotDto {
   rank: number;
   name: string;
   photoUrl: string;
-  image: string;
   menuPreview: string;
   address: string;
   priceLevel: PriceLevel | null;
   rating: number | null;
   distanceKm: number;
-  estimatedDistance: number;
 }
 
 export interface VotingEntryDto {
@@ -347,6 +345,5 @@ export interface VotingEntryDto {
   deckVersion: number;
   places: VotingPlaceSnapshotDto[];
   myStatus: VotingParticipantStatus;
-  status: VotingParticipantStatus;
   roster: ParticipantVoteStatusDto[];
 }
