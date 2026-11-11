@@ -102,4 +102,40 @@ describe('voting API schemas', () => {
 
     expect(votingStatusSchema.parse(statusPayload)).toEqual(statusPayload);
   });
+
+  it('rejects voting status missing required roundId or updatedAt', () => {
+    const missingRoundId = {
+      roster: [],
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    };
+    expect(() => votingStatusSchema.parse(missingRoundId)).toThrow();
+
+    const missingUpdatedAt = {
+      roundId: 'round-1',
+      roster: [],
+    };
+    expect(() => votingStatusSchema.parse(missingUpdatedAt)).toThrow();
+  });
+
+  it('rejects voting entry missing required roundId or me', () => {
+    const missingRoundId = {
+      deckId: 'deck-123',
+      deckVersion: 1,
+      me: { participantId: 'p-1' },
+      places: [],
+      myStatus: 'PENDING',
+      roster: [],
+    };
+    expect(() => votingEntrySchema.parse(missingRoundId)).toThrow();
+
+    const missingMe = {
+      roundId: 'round-1',
+      deckId: 'deck-123',
+      deckVersion: 1,
+      places: [],
+      myStatus: 'PENDING',
+      roster: [],
+    };
+    expect(() => votingEntrySchema.parse(missingMe)).toThrow();
+  });
 });

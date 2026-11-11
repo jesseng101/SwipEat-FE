@@ -38,8 +38,14 @@ describe('watchVoteStatus', () => {
       },
     ];
 
-    // Trigger vote:status-changed event
-    listeners['vote:status-changed']?.forEach((cb) => cb({ roster: updatedRoster }));
+    // Trigger vote:status-changed event matching v0.2.x schema
+    listeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roundId: 'round-1',
+        roster: updatedRoster,
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      }),
+    );
 
     expect(onRoster).toHaveBeenCalledWith(updatedRoster);
 
@@ -68,7 +74,7 @@ describe('watchVoteStatus', () => {
       onRoster,
     });
 
-    // Malformed roster (missing required status)
+    // Malformed roster (missing required status and roundId)
     listeners['vote:status-changed']?.forEach((cb) =>
       cb({ roster: [{ participantId: 'p-1', displayName: 'Invalid' }] }),
     );
@@ -87,7 +93,11 @@ describe('watchVoteStatus', () => {
       off: vi.fn(),
     } as unknown as LobbySocket;
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({ roster: [] });
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({
+      roundId: 'round-1',
+      roster: [],
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    });
 
     const onRoster = vi.fn();
     watchVoteStatus({
@@ -128,7 +138,11 @@ describe('watchVoteStatus', () => {
       },
     ];
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({ roster: serverRoster });
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({
+      roundId: 'round-1',
+      roster: serverRoster,
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    });
 
     const onRoster = vi.fn();
     watchVoteStatus({
@@ -180,14 +194,22 @@ describe('watchVoteStatus', () => {
     const socketRoster: ParticipantVoteStatusDto[] = [
       { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
     ];
-    listeners['vote:status-changed']?.[0]?.({ roster: socketRoster });
+    listeners['vote:status-changed']?.[0]?.({
+      roundId: 'round-1',
+      roster: socketRoster,
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    });
     expect(onRoster).toHaveBeenCalledWith(socketRoster);
 
     // Now resolve the older REST fetch
     const staleRoster: ParticipantVoteStatusDto[] = [
       { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' },
     ];
-    resolveFetch({ roster: staleRoster });
+    resolveFetch({
+      roundId: 'round-1',
+      roster: staleRoster,
+      updatedAt: '2026-11-10T14:20:00.000Z',
+    });
     await connectPromise;
 
     // The stale response should NOT overwrite the newer socket roster
@@ -223,6 +245,7 @@ describe('watchVoteStatus', () => {
     // Newer event arrives first
     listeners['vote:status-changed']?.forEach((cb) =>
       cb({
+        roundId: 'round-1',
         roster: newerRoster,
         updatedAt: '2026-11-10T14:30:00.000Z',
       }),
@@ -232,6 +255,7 @@ describe('watchVoteStatus', () => {
     // Stale/out-of-order event arrives later
     listeners['vote:status-changed']?.forEach((cb) =>
       cb({
+        roundId: 'round-1',
         roster: olderRoster,
         updatedAt: '2026-11-10T14:20:00.000Z',
       }),
@@ -336,5 +360,183 @@ describe('watchVoteStatus', () => {
     await listeners['connect']?.[0]?.();
 
     expect(onRoster).toHaveBeenCalledWith(newerRestRoster);
+  });
+
+  it('discards socket payload for a mismatched roundId', () => {
+    const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+    const mockSocket = {
+      connected: true,
+      on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        listeners[event] = listeners[event] || [];
+        listeners[event].push(fn);
+      }),
+      off: vi.fn(),
+    } as unknown as LobbySocket;
+
+    const onRoster = vi.fn();
+    watchVoteStatus({
+      socket: mockSocket,
+      roomCode: 'AB12CD',
+      token: 'mock-token',
+      roundId: 'round-active-1',
+      onRoster,
+    });
+
+    // Socket event from a different/former round arrives
+    listeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roundId: 'round-former-99',
+        roster: [
+          { participantId: 'p-1', displayName: 'User', isHost: false, status: 'SUBMITTED' },
+        ],
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      }),
+    );
+
+    expect(onRoster).not.toHaveBeenCalled();
+  });
+
+  it('discards REST reconciliation response for a mismatched roundId', async () => {
+    const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+    const mockSocket = {
+      connected: false,
+      on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        listeners[event] = listeners[event] || [];
+        listeners[event].push(fn);
+      }),
+      off: vi.fn(),
+    } as unknown as LobbySocket;
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({
+      roundId: 'round-mismatch-99',
+      roster: [
+        { participantId: 'p-1', displayName: 'User', isHost: false, status: 'SUBMITTED' },
+      ],
+      updatedAt: '2026-11-10T14:35:00.000Z',
+    });
+
+    const onRoster = vi.fn();
+    watchVoteStatus({
+      socket: mockSocket,
+      roomCode: 'AB12CD',
+      token: 'mock-token',
+      roundId: 'round-active-1',
+      onRoster,
+    });
+
+    listeners['disconnect']?.[0]?.();
+    await listeners['connect']?.[0]?.();
+
+    expect(onRoster).not.toHaveBeenCalled();
+  });
+
+  it('preserves SUBMITTED status monotonically when equal-timestamp socket payload carries delayed PENDING', () => {
+    const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+    const mockSocket = {
+      connected: true,
+      on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        listeners[event] = listeners[event] || [];
+        listeners[event].push(fn);
+      }),
+      off: vi.fn(),
+    } as unknown as LobbySocket;
+
+    const onRoster = vi.fn();
+    watchVoteStatus({
+      socket: mockSocket,
+      roomCode: 'AB12CD',
+      token: 'mock-token',
+      onRoster,
+    });
+
+    const timestamp = '2026-11-10T14:30:00.000Z';
+
+    // First event: participant 1 submitted, participant 2 pending
+    listeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roundId: 'round-1',
+        roster: [
+          { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+          { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'PENDING' },
+        ],
+        updatedAt: timestamp,
+      }),
+    );
+    expect(onRoster).toHaveBeenLastCalledWith([
+      { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+      { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'PENDING' },
+    ]);
+
+    // Second event with equal timestamp tick, but carrying delayed PENDING for p-1
+    // (e.g. from reverse commit or equal timestamp broadcast)
+    listeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roundId: 'round-1',
+        roster: [
+          { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' },
+          { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'SUBMITTED' },
+        ],
+        updatedAt: timestamp,
+      }),
+    );
+
+    // Monotonic absorbing SUBMITTED: p-1 MUST remain SUBMITTED, and p-2 becomes SUBMITTED
+    expect(onRoster).toHaveBeenLastCalledWith([
+      { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+      { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'SUBMITTED' },
+    ]);
+  });
+
+  it('preserves SUBMITTED status monotonically when equal-timestamp REST response carries delayed PENDING', async () => {
+    const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+    const mockSocket = {
+      connected: false,
+      on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        listeners[event] = listeners[event] || [];
+        listeners[event].push(fn);
+      }),
+      off: vi.fn(),
+    } as unknown as LobbySocket;
+
+    const timestamp = '2026-11-10T14:30:00.000Z';
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({
+      roundId: 'round-1',
+      roster: [
+        { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' },
+        { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'PENDING' },
+      ],
+      updatedAt: timestamp,
+    });
+
+    const onRoster = vi.fn();
+    watchVoteStatus({
+      socket: mockSocket,
+      roomCode: 'AB12CD',
+      token: 'mock-token',
+      onRoster,
+    });
+
+    // Socket event arrived first with p-1 SUBMITTED
+    listeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roundId: 'round-1',
+        roster: [
+          { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+          { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'PENDING' },
+        ],
+        updatedAt: timestamp,
+      }),
+    );
+
+    // Now reconnect fires with equal timestamp REST response
+    listeners['disconnect']?.[0]?.();
+    await listeners['connect']?.[0]?.();
+
+    // p-1 MUST NOT revert to PENDING
+    expect(onRoster).toHaveBeenLastCalledWith([
+      { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+      { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'PENDING' },
+    ]);
   });
 });

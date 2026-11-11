@@ -46,7 +46,7 @@ export function PlaceCard({
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const imageUrl = place.photoUrl || place.image;
+  const imageUrl = place.photoUrl;
 
   // Shared 3-second fallback & error handling (AC-02.4, BR-29, FR-37, VE-21)
   const { imageStatus, showPlaceholder, handleImageLoad, handleImageError } = useImageFallback(
@@ -56,14 +56,14 @@ export function PlaceCard({
 
   // Preload next card's image (AC-02.4)
   useEffect(() => {
-    const nextUrl = nextPlace?.photoUrl || nextPlace?.image;
+    const nextUrl = nextPlace?.photoUrl;
     if (nextUrl && typeof window !== 'undefined' && typeof window.Image === 'function') {
       const preloader = new window.Image();
       preloader.src = nextUrl;
     }
-  }, [nextPlace?.photoUrl, nextPlace?.image]);
+  }, [nextPlace?.photoUrl]);
 
-  const distance = place.distanceKm ?? place.estimatedDistance;
+  const distance = place.distanceKm;
 
   const handleOpenDetails = () => {
     setIsDetailsOpen(true);

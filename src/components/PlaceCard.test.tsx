@@ -36,13 +36,11 @@ const samplePlace: PlaceCardData = {
   rank: 1,
   name: 'Pho 24 Saigon',
   photoUrl: 'https://example.com/photos/pho24.jpg',
-  image: 'https://example.com/photos/pho24.jpg',
   menuPreview: 'Pho Bo, Pho Ga, Cha Gio, Goi Cuon',
   address: '123 Nguyen Hue, Ben Nghe, District 1, HCMC',
   priceLevel: 'BUDGET',
   rating: 4.6,
   distanceKm: 1.2,
-  estimatedDistance: 1.2,
   menuUrl: 'https://example.com/menu/pho24',
   cuisineTags: ['VIETNAMESE'],
   dietarySupportTags: ['HALAL', 'GLUTEN_FREE'],
@@ -54,13 +52,11 @@ const secondPlace: PlaceCardData = {
   rank: 2,
   name: 'Pizza 4P’s',
   photoUrl: 'https://example.com/photos/pizza4ps.jpg',
-  image: 'https://example.com/photos/pizza4ps.jpg',
   menuPreview: 'Burrata Pizza, Crab Pasta',
   address: '8/15 Le Thanh Ton, District 1, HCMC',
   priceLevel: 'PREMIUM',
   rating: 4.9,
   distanceKm: 2.5,
-  estimatedDistance: 2.5,
 };
 
 describe('PlaceCard component', () => {
@@ -122,12 +118,10 @@ describe('PlaceCard component', () => {
         name: 'Mystery Diner',
         address: 'Unknown St',
         photoUrl: '',
-        image: '',
         menuPreview: '',
         priceLevel: null,
         rating: null,
         distanceKm: 0,
-        estimatedDistance: 0,
       };
 
       render(<PlaceCard place={undefinedFieldsPlace} currentIndex={0} totalCards={1} />);
@@ -143,7 +137,6 @@ describe('PlaceCard component', () => {
       const noPhotoPlace: PlaceCardData = {
         ...samplePlace,
         photoUrl: '',
-        image: '',
       };
 
       render(<PlaceCard place={noPhotoPlace} currentIndex={0} totalCards={5} />);

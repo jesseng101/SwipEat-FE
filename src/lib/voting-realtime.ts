@@ -1,11 +1,12 @@
-import { getVotingStatus, votingRosterSchema } from '../api/voting';
-import type { ParticipantVoteStatusDto, VoteStatusChangedPayload } from '../api/types';
+import { getVotingStatus, votingStatusSchema } from '../api/voting';
+import type { ParticipantVoteStatusDto } from '../api/types';
 import type { LobbySocket } from './socket';
 
 export interface WatchVoteStatusOptions {
   socket: LobbySocket;
   roomCode: string;
   token: string;
+  roundId?: string;
   onRoster: (roster: ParticipantVoteStatusDto[]) => void;
   onError?: (error: unknown) => void;
   reconcileOnConnect?: boolean;
@@ -13,45 +14,80 @@ export interface WatchVoteStatusOptions {
 }
 
 /**
+ * Merges current and incoming rosters with monotonic absorbing SUBMITTED status (contract §4.2):
+ * Once a participant is observed as SUBMITTED in this round, they remain SUBMITTED.
+ * A delayed or equal-timestamp payload carrying PENDING can never revert an accepted vote.
+ */
+export function mergeVoteRosters(
+  current: ParticipantVoteStatusDto[] | null,
+  incoming: ParticipantVoteStatusDto[],
+): ParticipantVoteStatusDto[] {
+  if (!current) return incoming;
+  const currentStatusMap = new Map(current.map((p) => [p.participantId, p.status]));
+  return incoming.map((p) => {
+    const prevStatus = currentStatusMap.get(p.participantId);
+    if (prevStatus === 'SUBMITTED' && p.status === 'PENDING') {
+      return { ...p, status: 'SUBMITTED' as const };
+    }
+    return p;
+  });
+}
+
+/**
  * T15: Subscribes to real-time vote:status-changed socket events and performs
- * full roster reconciliation on reconnect/refresh with timestamp ordering and
- * monotonic stale-overwrite guards (BR-19, FR-27, VE-18).
+ * full roster reconciliation on reconnect/refresh with timestamp ordering,
+ * roundId filtering, and monotonic absorbing status guards (BR-19, FR-27, VE-18, Contract §4.2, §5.1).
  */
 export function watchVoteStatus({
   socket,
   roomCode,
   token,
+  roundId,
   onRoster,
   onError,
   reconcileOnConnect = true,
   skipInitialConnect = true,
 }: WatchVoteStatusOptions): () => void {
-  let eventSequence = 0;
+  let currentRoundId: string | null = roundId ?? null;
   let latestUpdatedAt: string | null = null;
+  let currentRoster: ParticipantVoteStatusDto[] | null = null;
   let hasConnectedOnce = Boolean(socket.connected);
   let isReconnecting = false;
 
-  const handleVoteStatusChanged = (payload: VoteStatusChangedPayload) => {
-    // Validate socket payload with schema
-    const parsedRoster = votingRosterSchema.safeParse(payload?.roster);
-    if (!parsedRoster.success) {
+  const handleVoteStatusChanged = (payload: unknown) => {
+    // Validate socket payload with schema (requires roundId, roster, updatedAt)
+    const parsed = votingStatusSchema.safeParse(payload);
+    if (!parsed.success) {
       return;
     }
 
-    if (payload?.updatedAt) {
-      const incomingTime = new Date(payload.updatedAt).getTime();
-      if (!isNaN(incomingTime) && latestUpdatedAt) {
-        const latestTime = new Date(latestUpdatedAt).getTime();
-        if (!isNaN(latestTime) && incomingTime < latestTime) {
-          // Discard older out-of-order socket payload (contract §5.1)
-          return;
-        }
-      }
-      latestUpdatedAt = payload.updatedAt;
+    const incoming = parsed.data;
+
+    // 1. Discard payloads for a different roundId
+    if (currentRoundId === null) {
+      currentRoundId = incoming.roundId;
+    } else if (incoming.roundId !== currentRoundId) {
+      return;
     }
 
-    eventSequence++;
-    onRoster(parsedRoster.data);
+    // 2. Discard strictly older updatedAt
+    const incomingTime = new Date(incoming.updatedAt).getTime();
+    if (latestUpdatedAt !== null) {
+      const latestTime = new Date(latestUpdatedAt).getTime();
+      if (!isNaN(incomingTime) && !isNaN(latestTime) && incomingTime < latestTime) {
+        return;
+      }
+    }
+
+    // 3. For equal or newer timestamps: merge roster status monotonically
+    const merged = mergeVoteRosters(currentRoster, incoming.roster);
+    currentRoster = merged;
+
+    if (latestUpdatedAt === null || incomingTime > new Date(latestUpdatedAt).getTime()) {
+      latestUpdatedAt = incoming.updatedAt;
+    }
+
+    onRoster(merged);
   };
 
   const handleDisconnect = () => {
@@ -68,55 +104,57 @@ export function watchVoteStatus({
     hasConnectedOnce = true;
     isReconnecting = false;
 
-    const sequenceAtStart = eventSequence;
     try {
       const statusResponse = await getVotingStatus(roomCode, token);
-      const roster = Array.isArray(statusResponse) ? statusResponse : statusResponse.roster;
-      const parsedRoster = votingRosterSchema.safeParse(roster);
-      if (!parsedRoster.success) {
+      const parsed = votingStatusSchema.safeParse(statusResponse);
+      if (!parsed.success) {
         return;
       }
 
-      const responseUpdatedAt = !Array.isArray(statusResponse) ? statusResponse.updatedAt : undefined;
+      const incoming = parsed.data;
 
-      if (responseUpdatedAt) {
-        const respTime = new Date(responseUpdatedAt).getTime();
-        if (!isNaN(respTime) && latestUpdatedAt) {
-          const currentLatestTime = new Date(latestUpdatedAt).getTime();
-          if (!isNaN(currentLatestTime) && respTime < currentLatestTime) {
-            // Discard stale reconciliation response older than the newest applied timestamp
-            return;
-          }
-        }
+      // 1. Discard if different roundId
+      if (currentRoundId === null) {
+        currentRoundId = incoming.roundId;
+      } else if (incoming.roundId !== currentRoundId) {
+        return;
+      }
 
-        // Guard against equal-timestamp race when a newer socket event arrived while in-flight
-        if (sequenceAtStart !== eventSequence && latestUpdatedAt) {
-          const currentLatestTime = new Date(latestUpdatedAt).getTime();
-          if (!isNaN(currentLatestTime) && respTime <= currentLatestTime) {
-            return;
-          }
-        }
-
-        latestUpdatedAt = responseUpdatedAt;
-        onRoster(parsedRoster.data);
-      } else {
-        // Monotonic sequence fallback when REST updatedAt is unavailable:
-        // Guard against stale overwrite if a socket event arrived while request was in-flight
-        if (sequenceAtStart === eventSequence) {
-          onRoster(parsedRoster.data);
+      // 2. Discard strictly older updatedAt
+      const respTime = new Date(incoming.updatedAt).getTime();
+      if (latestUpdatedAt !== null) {
+        const latestTime = new Date(latestUpdatedAt).getTime();
+        if (!isNaN(respTime) && !isNaN(latestTime) && respTime < latestTime) {
+          return;
         }
       }
+
+      // 3. Merge status monotonically so SUBMITTED never regresses to PENDING
+      const merged = mergeVoteRosters(currentRoster, incoming.roster);
+      currentRoster = merged;
+
+      if (latestUpdatedAt === null || respTime > new Date(latestUpdatedAt).getTime()) {
+        latestUpdatedAt = incoming.updatedAt;
+      }
+
+      onRoster(merged);
     } catch (err) {
       onError?.(err);
     }
   };
 
-  socket.on('vote:status-changed', handleVoteStatusChanged);
+  socket.on(
+    'vote:status-changed',
+    handleVoteStatusChanged as (payload: { roster: ParticipantVoteStatusDto[] }) => void,
+  );
   socket.on('disconnect', handleDisconnect);
   socket.on('connect', handleConnect);
 
   return () => {
-    socket.off('vote:status-changed', handleVoteStatusChanged);
+    socket.off(
+      'vote:status-changed',
+      handleVoteStatusChanged as (payload: { roster: ParticipantVoteStatusDto[] }) => void,
+    );
     socket.off('disconnect', handleDisconnect);
     socket.off('connect', handleConnect);
   };
