@@ -1,5 +1,5 @@
 import { getVotingStatus, votingStatusSchema } from '../api/voting';
-import type { ParticipantVoteStatusDto } from '../api/types';
+import type { ParticipantVoteStatusDto, VotingStatusDto } from '../api/types';
 import type { LobbySocket } from './socket';
 
 export interface WatchVoteStatusOptions {
@@ -11,6 +11,11 @@ export interface WatchVoteStatusOptions {
   onError?: (error: unknown) => void;
   reconcileOnConnect?: boolean;
   skipInitialConnect?: boolean;
+  /**
+   * Authoritative initial voting status {roundId, roster, updatedAt} used to seed ordering state.
+   * Delayed socket events or reconnect fetches older than this baseline are discarded.
+   */
+  initial?: VotingStatusDto;
 }
 
 /**
@@ -47,15 +52,28 @@ export function watchVoteStatus({
   onError,
   reconcileOnConnect = true,
   skipInitialConnect = true,
+  initial,
 }: WatchVoteStatusOptions): () => void {
   let currentRoundId: string | null = roundId ?? null;
   let latestUpdatedAt: string | null = null;
   let currentRoster: ParticipantVoteStatusDto[] | null = null;
+
+  if (initial) {
+    const parsedInitial = votingStatusSchema.safeParse(initial);
+    if (parsedInitial.success) {
+      currentRoundId = roundId ?? parsedInitial.data.roundId;
+      latestUpdatedAt = parsedInitial.data.updatedAt;
+      currentRoster = [...parsedInitial.data.roster];
+    } else {
+      currentRoundId = roundId ?? initial.roundId ?? null;
+    }
+  }
+
   let hasConnectedOnce = Boolean(socket.connected);
   let isReconnecting = false;
 
-  const handleVoteStatusChanged = (payload: unknown) => {
-    // Validate socket payload with schema (requires roundId, roster, updatedAt)
+  const handleVoteStatusChanged = (payload: VotingStatusDto) => {
+    // Validate socket payload with schema (requires roundId, roster, updatedAt as ISO datetime)
     const parsed = votingStatusSchema.safeParse(payload);
     if (!parsed.success) {
       return;
@@ -143,18 +161,12 @@ export function watchVoteStatus({
     }
   };
 
-  socket.on(
-    'vote:status-changed',
-    handleVoteStatusChanged as (payload: { roster: ParticipantVoteStatusDto[] }) => void,
-  );
+  socket.on('vote:status-changed', handleVoteStatusChanged);
   socket.on('disconnect', handleDisconnect);
   socket.on('connect', handleConnect);
 
   return () => {
-    socket.off(
-      'vote:status-changed',
-      handleVoteStatusChanged as (payload: { roster: ParticipantVoteStatusDto[] }) => void,
-    );
+    socket.off('vote:status-changed', handleVoteStatusChanged);
     socket.off('disconnect', handleDisconnect);
     socket.off('connect', handleConnect);
   };

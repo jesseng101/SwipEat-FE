@@ -117,6 +117,42 @@ describe('voting API schemas', () => {
     expect(() => votingStatusSchema.parse(missingUpdatedAt)).toThrow();
   });
 
+  it('rejects voting status with invalid ISO datetime updatedAt', () => {
+    const invalidFormats = [
+      'not-a-datetime',
+      '2026-11-99',
+      '',
+      '1234567890',
+      '2026-11-10 14:30:00',
+    ];
+
+    for (const invalidUpdatedAt of invalidFormats) {
+      expect(() =>
+        votingStatusSchema.parse({
+          roundId: 'round-1',
+          roster: [],
+          updatedAt: invalidUpdatedAt,
+        }),
+      ).toThrow();
+    }
+  });
+
+  it('accepts valid ISO datetime formats for updatedAt in voting status', () => {
+    const validFormats = [
+      '2026-11-10T14:30:00.000Z',
+      '2026-11-10T14:30:00Z',
+    ];
+
+    for (const validUpdatedAt of validFormats) {
+      const parsed = votingStatusSchema.parse({
+        roundId: 'round-1',
+        roster: [],
+        updatedAt: validUpdatedAt,
+      });
+      expect(parsed.updatedAt).toBe(validUpdatedAt);
+    }
+  });
+
   it('rejects voting entry missing required roundId or me', () => {
     const missingRoundId = {
       deckId: 'deck-123',

@@ -46,7 +46,7 @@ export const votingEntrySchema = z.object({
 export const votingStatusSchema = z.object({
   roundId: z.string().min(1),
   roster: votingRosterSchema,
-  updatedAt: z.string().min(1),
+  updatedAt: z.iso.datetime(),
 }) satisfies z.ZodType<VotingStatusDto>;
 
 function roomVotingPath(roomCode: string): string {
