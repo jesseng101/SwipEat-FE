@@ -21,6 +21,7 @@ import { mockRoomStore } from '../mocks/room-store';
 import { server } from '../mocks/server';
 import { routes } from '../routes';
 import { useContextStore } from '../stores/context';
+import { useVotingStore } from '../stores/voting';
 import { criteriaInput } from '../test/context-fixtures';
 import { FakeLobbySocket } from '../test/lobby-socket';
 
@@ -71,7 +72,7 @@ async function open(view: View = 'criteria') {
       criteria: 'Personal criteria',
       status: 'Group completion',
       generating: 'Generating Master Deck',
-      deck: 'Master Deck is ready',
+      deck: 'Evaluate places',
     }[view],
   });
   await waitFor(() => expect(useContextStore.getState().recovering).toBe(false));
@@ -346,7 +347,11 @@ describe('T15 recovery without the T11 Lobby entry dependency', () => {
         expect(screen.getByRole('link', { name: 'Back to Home' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
         act(() => socket.server('connect'));
-        expect(useContextStore.getState().error).toBe(errorCode);
+        expect(
+          view === 'deck'
+            ? useVotingStore.getState().termination
+            : useContextStore.getState().error,
+        ).toBe(errorCode);
       },
     );
     it.each(['ROOM_CLOSED', 'ROOM_EXPIRED'] as const)(
@@ -355,7 +360,7 @@ describe('T15 recovery without the T11 Lobby entry dependency', () => {
         const router = await open(view);
         const location = router.state.location.pathname;
         server.use(
-          http.get(stateUrl, () =>
+          http.get(view === 'deck' ? `${env.apiUrl}/api/v1/rooms/${code}/voting` : stateUrl, () =>
             HttpResponse.json(
               { error: { code: errorCode, message: 'SQL private stack' } },
               { status: 410 },

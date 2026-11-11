@@ -1,0 +1,299 @@
+import { create } from 'zustand';
+import type {
+  AcceptedBallotDto,
+  BallotDecision,
+  LocalVoteDraft,
+  VotingEntryDto,
+  VotingStatusDto,
+  VotingTerminationReason,
+} from '../api/types';
+
+export type VotingPhase =
+  | 'LOADING'
+  | 'SWIPE'
+  | 'REVIEW'
+  | 'CONFIRM'
+  | 'SUBMITTING'
+  | 'SUBMITTED'
+  | 'ERROR'
+  | 'TERMINATED'
+  | 'READ_ONLY';
+export interface VotingScope {
+  roomCode: string;
+  participantId: string;
+}
+interface VotingState {
+  scope: VotingScope | null;
+  phase: VotingPhase;
+  entry: VotingEntryDto | null;
+  choices: Record<string, BallotDecision>;
+  cursor: number;
+  lastAction: LocalVoteDraft['lastAction'];
+  superLikePlaceId: string | null;
+  roster: VotingStatusDto['roster'];
+  updatedAt: string | null;
+  acceptedBallot: AcceptedBallotDto | null;
+  error: string | null;
+  termination: VotingTerminationReason | string | null;
+  recovering: boolean;
+  reconnecting: boolean;
+  readOnly: boolean;
+  activate: (scope: VotingScope) => void;
+  recover: (scope: VotingScope, entry: VotingEntryDto) => void;
+  status: (scope: VotingScope, snapshot: VotingStatusDto) => void;
+  accept: (scope: VotingScope, ballot?: AcceptedBallotDto) => void;
+  terminate: (scope: VotingScope, reason: string) => void;
+  fail: (scope: VotingScope, code: string) => void;
+  setConnection: (scope: VotingScope, reconnecting: boolean, recovering: boolean) => void;
+  /** Local transitions only; UI gestures belong to T09, disk persistence/lease to T10/T11. */
+  choose: (placeId: string, decision: BallotDecision) => void;
+  undo: () => void;
+  toggle: (placeId: string) => void;
+  superLike: (placeId: string | null) => void;
+  confirm: () => void;
+  cancelConfirm: () => void;
+  submitting: () => void;
+  setReadOnly: (value: boolean) => void;
+  reset: () => void;
+}
+const privateEmpty = {
+  choices: {},
+  cursor: 0,
+  lastAction: null,
+  superLikePlaceId: null,
+  acceptedBallot: null,
+};
+const empty = {
+  ...privateEmpty,
+  scope: null,
+  phase: 'LOADING' as VotingPhase,
+  entry: null,
+  roster: [],
+  updatedAt: null,
+  error: null,
+  termination: null,
+  recovering: false,
+  reconnecting: false,
+  readOnly: false,
+};
+/** Server acceptance is absorbing, including equal-timestamp / delayed PENDING snapshots. */
+function mergeRoster(old: VotingStatusDto['roster'], next: VotingStatusDto['roster']) {
+  const submitted = new Set(
+    old.filter((p) => p.status === 'SUBMITTED').map((p) => p.participantId),
+  );
+  // Membership/Host labels come from the new snapshot, never resurrect removed rows.
+  return next.map((p) =>
+    submitted.has(p.participantId) ? { ...p, status: 'SUBMITTED' as const } : { ...p },
+  );
+}
+export function createVotingStore() {
+  return create<VotingState>((set, get) => ({
+    ...empty,
+    activate: (scope) => set({ ...empty, scope }),
+    reset: () => set(empty),
+    recover: (scope, incoming) => {
+      const current = get();
+      if (
+        current.scope !== scope ||
+        current.phase === 'TERMINATED' ||
+        incoming.me.participantId !== scope.participantId
+      )
+        return;
+      const entry = structuredClone(incoming);
+      const sameDeck =
+        current.entry?.roundId === entry.roundId &&
+        current.entry.deckId === entry.deckId &&
+        current.entry.deckVersion === entry.deckVersion;
+      if (sameDeck && JSON.stringify(current.entry!.places) !== JSON.stringify(entry.places)) {
+        set({ ...privateEmpty, phase: 'ERROR', error: 'DECK_INVALID' });
+        return;
+      }
+      const locked = entry.myStatus === 'SUBMITTED' || (sameDeck && current.phase === 'SUBMITTED');
+      const roster = sameDeck ? mergeRoster(current.roster, entry.roster) : entry.roster;
+      const mine = roster.find((p) => p.participantId === scope.participantId);
+      const submitted = locked || mine?.status === 'SUBMITTED';
+      set({
+        entry: { ...entry, myStatus: submitted ? 'SUBMITTED' : 'PENDING' },
+        roster,
+        ...(sameDeck ? {} : { ...privateEmpty, updatedAt: null }),
+        ...(submitted
+          ? { ...privateEmpty, acceptedBallot: sameDeck ? current.acceptedBallot : null }
+          : {}),
+        phase: submitted
+          ? 'SUBMITTED'
+          : current.readOnly
+            ? 'READ_ONLY'
+            : !sameDeck
+              ? 'SWIPE'
+              : ['LOADING', 'ERROR'].includes(current.phase)
+                ? current.cursor === entry.places.length
+                  ? 'REVIEW'
+                  : 'SWIPE'
+                : current.phase,
+        error: null,
+      });
+    },
+    status: (scope, snapshot) => {
+      const current = get();
+      if (
+        current.scope !== scope ||
+        current.phase === 'TERMINATED' ||
+        snapshot.roundId !== current.entry?.roundId ||
+        (current.updatedAt !== null &&
+          Date.parse(snapshot.updatedAt) < Date.parse(current.updatedAt))
+      )
+        return;
+      const roster = mergeRoster(current.roster, snapshot.roster);
+      const mine = roster.find((p) => p.participantId === scope.participantId);
+      set({ roster, entry: { ...current.entry!, roster }, updatedAt: snapshot.updatedAt });
+      if (mine?.status === 'SUBMITTED') get().accept(scope);
+    },
+    accept: (scope, ballot) => {
+      const current = get();
+      if (
+        current.scope !== scope ||
+        current.phase === 'TERMINATED' ||
+        !current.entry ||
+        (ballot &&
+          (ballot.roundId !== current.entry.roundId ||
+            ballot.deckId !== current.entry.deckId ||
+            ballot.deckVersion !== current.entry.deckVersion))
+      )
+        return;
+      if (
+        ballot &&
+        (ballot.choices.length !== current.entry.places.length ||
+          current.entry.places.some((p) => !ballot.choices.some((c) => c.placeId === p.placeId)))
+      ) {
+        get().fail(scope, 'INVALID_RESPONSE');
+        return;
+      }
+      set({
+        ...privateEmpty,
+        phase: 'SUBMITTED',
+        error: null,
+        acceptedBallot: ballot ?? current.acceptedBallot,
+        entry: { ...current.entry, myStatus: 'SUBMITTED' },
+        roster: current.roster.map((p) =>
+          p.participantId === scope.participantId ? { ...p, status: 'SUBMITTED' } : p,
+        ),
+      });
+    },
+    terminate: (scope, reason) => {
+      if (get().scope === scope)
+        set({
+          ...privateEmpty,
+          entry: null,
+          roster: [],
+          updatedAt: null,
+          phase: 'TERMINATED',
+          termination: reason,
+          error: null,
+          recovering: false,
+          reconnecting: false,
+        });
+    },
+    fail: (scope, error) => {
+      if (get().scope !== scope || ['TERMINATED', 'SUBMITTED'].includes(get().phase)) return;
+      set({ error, phase: 'ERROR' });
+    },
+    setConnection: (scope, reconnecting, recovering) => {
+      if (get().scope === scope && get().phase !== 'TERMINATED') set({ reconnecting, recovering });
+    },
+    choose: (placeId, decision) => {
+      const s = get();
+      if (
+        s.phase !== 'SWIPE' ||
+        s.recovering ||
+        s.reconnecting ||
+        !['LIKE', 'PASS'].includes(decision) ||
+        s.entry?.places[s.cursor]?.placeId !== placeId
+      )
+        return;
+      const cursor = s.cursor + 1;
+      set({
+        choices: { ...s.choices, [placeId]: decision },
+        cursor,
+        phase: cursor === s.entry.places.length ? 'REVIEW' : 'SWIPE',
+        lastAction: cursor === s.entry.places.length ? null : { placeId, undoable: true },
+      });
+    },
+    undo: () => {
+      const s = get();
+      if (
+        s.phase !== 'SWIPE' ||
+        s.recovering ||
+        s.reconnecting ||
+        !s.lastAction?.undoable ||
+        s.cursor < 1 ||
+        s.entry?.places[s.cursor - 1]?.placeId !== s.lastAction.placeId
+      )
+        return;
+      const choices = { ...s.choices };
+      delete choices[s.lastAction.placeId];
+      set({ choices, cursor: s.cursor - 1, lastAction: null });
+    },
+    toggle: (placeId) => {
+      const s = get();
+      if (
+        s.phase !== 'REVIEW' ||
+        s.recovering ||
+        s.reconnecting ||
+        !s.entry?.places.some((p) => p.placeId === placeId) ||
+        !s.choices[placeId]
+      )
+        return;
+      const decision = s.choices[placeId] === 'LIKE' ? 'PASS' : 'LIKE';
+      set({
+        choices: { ...s.choices, [placeId]: decision },
+        superLikePlaceId:
+          decision === 'PASS' && s.superLikePlaceId === placeId ? null : s.superLikePlaceId,
+      });
+    },
+    superLike: (placeId) => {
+      const s = get();
+      if (
+        s.phase === 'REVIEW' &&
+        !s.recovering &&
+        !s.reconnecting &&
+        (placeId === null || s.choices[placeId] === 'LIKE')
+      )
+        set({ superLikePlaceId: placeId });
+    },
+    confirm: () => {
+      const s = get();
+      if (
+        s.phase === 'REVIEW' &&
+        !s.recovering &&
+        !s.reconnecting &&
+        s.entry &&
+        s.entry.places.every((p) => s.choices[p.placeId]) &&
+        Object.keys(s.choices).length === s.entry.places.length
+      )
+        set({ phase: 'CONFIRM' });
+    },
+    cancelConfirm: () => {
+      if (get().phase === 'CONFIRM') set({ phase: 'REVIEW' });
+    },
+    submitting: () => {
+      const s = get();
+      if (s.phase === 'CONFIRM' && !s.recovering && !s.reconnecting) set({ phase: 'SUBMITTING' });
+    },
+    setReadOnly: (value) => {
+      const s = get();
+      if (['SUBMITTED', 'TERMINATED', 'SUBMITTING'].includes(s.phase)) return;
+      set({
+        readOnly: value,
+        phase: !s.entry
+          ? s.phase
+          : value
+            ? 'READ_ONLY'
+            : s.cursor === s.entry.places.length
+              ? 'REVIEW'
+              : 'SWIPE',
+      });
+    },
+  }));
+}
+export type VotingStore = ReturnType<typeof createVotingStore>;
+export const useVotingStore = createVotingStore();

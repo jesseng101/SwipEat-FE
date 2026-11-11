@@ -1,0 +1,254 @@
+import { ApiError } from '../api/client';
+import { getVoting, getVotingStatus } from '../api/voting';
+import { votingStatusSchema, votingTerminatedSchema } from '../api/voting-schemas';
+import { getLobby } from '../api/rooms';
+import { env } from '../config/env';
+import { useVotingStore, type VotingStore } from '../stores/voting';
+import { clearSession, getSession, type StoredSession } from './session';
+import type { LobbySocket } from './socket';
+import { votingErrorState } from './voting-errors';
+
+interface Options {
+  roomCode: string;
+  session: StoredSession;
+  store?: VotingStore;
+  useMock?: boolean;
+  socket?: LobbySocket;
+  onWaiting?: () => void;
+  onSessionEnded?: () => void;
+}
+/** One scoped observer; events are hints, REST verifies entry/eligibility on recovery. */
+export function watchVoting({
+  roomCode,
+  session,
+  store = useVotingStore,
+  useMock = env.useMock,
+  socket,
+  onWaiting,
+  onSessionEnded,
+}: Options) {
+  const scope = { roomCode, participantId: session.participantId };
+  store.getState().activate(scope);
+  let stopped = false,
+    revision = 0,
+    controller: AbortController | undefined;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  let expiresAt: number | undefined;
+  const own = () => !stopped && store.getState().scope === scope;
+  function valid() {
+    if (!own()) return false;
+    const current = getSession(roomCode);
+    if (
+      current?.participantId === session.participantId &&
+      current.participantToken === session.participantToken
+    )
+      return true;
+    store.getState().terminate(scope, 'INVALID_SESSION');
+    controller?.abort();
+    if (!current) onSessionEnded?.();
+    return false;
+  }
+  function deadline() {
+    clearTimeout(expiry);
+    if (!valid() || expiresAt === undefined) return;
+    if (expiresAt <= Date.now()) store.getState().terminate(scope, 'ROOM_EXPIRED');
+    else expiry = setTimeout(deadline, Math.min(expiresAt - Date.now(), 2_147_483_647));
+  }
+  function report(code: string) {
+    if (!own()) return;
+    if (votingErrorState(code) === 'TERMINATED') {
+      store.getState().terminate(scope, code);
+      if (code === 'NOT_ROUND_PARTICIPANT') onWaiting?.();
+    } else store.getState().fail(scope, code);
+  }
+  async function refresh() {
+    if (!valid() || store.getState().phase === 'TERMINATED') return;
+    controller?.abort();
+    const request = new AbortController();
+    controller = request;
+    const stamp = ++revision;
+    store.getState().setConnection(scope, false, true);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      request.abort();
+    }, 10_000);
+    try {
+      const [entry, status, lobby] = await Promise.all([
+        getVoting(roomCode, session.participantToken, request.signal),
+        getVotingStatus(roomCode, session.participantToken, request.signal),
+        getLobby(roomCode, session.participantToken, request.signal),
+      ]);
+      if (request.signal.aborted || !valid() || stamp !== revision) return;
+      if (
+        entry.me.participantId !== session.participantId ||
+        status.roundId !== entry.roundId ||
+        lobby.room.roomCode !== roomCode ||
+        !lobby.participants.some((p) => p.participantId === session.participantId)
+      ) {
+        report('INVALID_RESPONSE');
+        return;
+      }
+      if (lobby.room.status !== 'ACTIVE') {
+        report(`ROOM_${lobby.room.status}`);
+        return;
+      }
+      expiresAt = Date.parse(lobby.room.expiresAt);
+      deadline();
+      if (store.getState().phase === 'TERMINATED') return;
+      store.getState().recover(scope, entry);
+      store.getState().status(scope, status);
+    } catch (error) {
+      if (valid() && stamp === revision && (!request.signal.aborted || timedOut))
+        report(
+          timedOut ? 'NETWORK_ERROR' : error instanceof ApiError ? error.code : 'INTERNAL_ERROR',
+        );
+    } finally {
+      clearTimeout(timer);
+      request.abort();
+      if (controller === request) {
+        controller = undefined;
+        if (own())
+          store
+            .getState()
+            .setConnection(scope, Boolean(!useMock && socket && !socket.connected), false);
+      }
+    }
+  }
+  function statusChanged(payload: unknown) {
+    if (!valid()) return;
+    const parsed = votingStatusSchema.safeParse(payload);
+    if (!parsed.success) {
+      report('INVALID_RESPONSE');
+      return;
+    }
+    store.getState().status(scope, parsed.data);
+  }
+  function terminated(payload: unknown) {
+    if (!valid()) return;
+    const parsed = votingTerminatedSchema.safeParse(payload);
+    if (!parsed.success) {
+      report('INVALID_RESPONSE');
+      return;
+    }
+    if (parsed.data.roundId === store.getState().entry?.roundId) {
+      controller?.abort();
+      store.getState().terminate(scope, parsed.data.reason);
+      if (parsed.data.reason === 'ROUND_CANCELLED') onWaiting?.();
+    }
+  }
+  function closed(payload: unknown) {
+    if (
+      valid() &&
+      typeof payload === 'object' &&
+      payload !== null &&
+      'roomCode' in payload &&
+      payload.roomCode === roomCode
+    )
+      report('ROOM_CLOSED');
+  }
+  function expired(payload: unknown) {
+    if (
+      valid() &&
+      typeof payload === 'object' &&
+      payload !== null &&
+      'roomCode' in payload &&
+      payload.roomCode === roomCode
+    )
+      report('ROOM_EXPIRED');
+  }
+  function ended() {
+    if (own()) {
+      controller?.abort();
+      if (getSession(roomCode)?.participantToken === session.participantToken)
+        clearSession(roomCode);
+      store.getState().terminate(scope, 'INVALID_SESSION');
+      onSessionEnded?.();
+    }
+  }
+  function disconnected() {
+    if (valid()) {
+      revision++;
+      controller?.abort();
+      store.getState().setConnection(scope, true, false);
+    }
+  }
+  function connected() {
+    void refresh();
+  }
+  function connectionError() {
+    if (valid()) store.getState().setConnection(scope, true, false);
+  }
+  function invalidated() {
+    if (useMock) void refresh();
+  }
+  function storage(event: StorageEvent) {
+    if (event.key === null || event.key === `swipeat:session:${roomCode}`) {
+      valid();
+      return;
+    }
+    if (
+      useMock &&
+      ['swipeat:mock:ballots:v1', 'swipeat:mock:context:v1', 'swipeat:mock:rooms:v1'].includes(
+        event.key ?? '',
+      )
+    )
+      void refresh();
+  }
+  function visible() {
+    if (document.visibilityState === 'visible') {
+      deadline();
+      void refresh();
+    }
+  }
+  function hostChanged() {
+    void refresh();
+  }
+  if (!useMock && socket) {
+    socket.on('vote:status-changed', statusChanged);
+    socket.on('voting:terminated', terminated);
+    socket.on('room:closed', closed);
+    socket.on('room:expired', expired);
+    socket.on('session:ended', ended);
+    socket.on('connect', connected);
+    socket.on('disconnect', disconnected);
+    socket.on('connect_error', connectionError);
+    socket.on('context:status-changed', hostChanged);
+    if (!socket.connected) socket.connect();
+  }
+  window.addEventListener('storage', storage);
+  document.addEventListener('visibilitychange', visible);
+  if (useMock) {
+    window.addEventListener('swipeat:mock:voting-changed', invalidated);
+    window.addEventListener('swipeat:mock:context-changed', invalidated);
+  }
+  void refresh();
+  return {
+    refresh,
+    scope,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      revision++;
+      controller?.abort();
+      clearTimeout(expiry);
+      window.removeEventListener('storage', storage);
+      document.removeEventListener('visibilitychange', visible);
+      window.removeEventListener('swipeat:mock:voting-changed', invalidated);
+      window.removeEventListener('swipeat:mock:context-changed', invalidated);
+      if (socket && !useMock) {
+        socket.off('vote:status-changed', statusChanged);
+        socket.off('voting:terminated', terminated);
+        socket.off('room:closed', closed);
+        socket.off('room:expired', expired);
+        socket.off('session:ended', ended);
+        socket.off('connect', connected);
+        socket.off('disconnect', disconnected);
+        socket.off('connect_error', connectionError);
+        socket.off('context:status-changed', hostChanged);
+      }
+      // Transport belongs to RoomConnectionBoundary, not this observer.
+      if (store.getState().scope === scope) store.getState().reset();
+    },
+  };
+}

@@ -28,7 +28,7 @@ describe('context recovery routing', () => {
     expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/status');
     state.round!.phase = 'DECK_READY';
     state.deck = deckFixture();
-    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/deck');
+    expect(contextRoute('FIVE00', state)).toBe('/rooms/FIVE00/vote');
   });
   it('keeps waiting participants and cancelled rounds in the Lobby', () => {
     const state = stateFixture();

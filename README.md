@@ -1104,6 +1104,118 @@ the integration guide records the remaining QA and release checks.
 
 Browser tests drive the real frontend and backend with one isolated browser per participant: `E2E_ENV=staging npm run test:playwright` (or against a local stack with `npm run test:playwright`). The scenarios, variables and known issues are in [`playwright/README.md`](playwright/README.md). `npm test` (Vitest) does not run them.
 
+## Epic 3 foundation (T03, AB#84)
+
+Baseline: Epic 3 BA specification v1.2 (03 Nov 2026) and
+[API/socket contract v0.2.1](docs/api-contract-epic3.md), copied from BE `7cdd237`.
+The contract is the transport source of truth when older task examples differ:
+status uses `{roundId, roster, updatedAt}`, and the draft key/schema follows §6.
+
+- `src/api/voting.ts` / `voting-schemas.ts`: typed entry, status, Submit and
+  Check Status; validates success payloads and preserves a validated own ballot
+  on conflict. Requests time out after 10 seconds; an uncertain Submit never
+  reports acceptance. Caller cancellation remains cancellation.
+- `src/stores/voting.ts`: room/session/round/deck-scoped private in-memory state
+  and local transitions. No reducer makes network requests or persists drafts.
+- `src/lib/voting-realtime.ts`: shares the room transport, recovers on reconnect,
+  ignores other-round/older events, makes Submitted absorbing even at equal
+  timestamps, and clears scoped content on terminal/session change/unmount.
+- Included participants automatically enter `/rooms/:roomCode/vote` after Epic 2
+  DECK_READY. Existing `/room/:code/deck` links also hand off there. Waiting and
+  excluded participants remain in Lobby, including a Host outside the round.
+- `VotingPage` is a read-only foundation shell using Huy's T08 PlaceCard and the
+  existing Leave control. Interactive Swipe/Review/Confirm are T09/T12/T13;
+  Huy's T14/T15 screens/panel plug into this data layer later.
+
+### Mock development and verification
+
+Set `VITE_USE_MOCK=true`, restart Vite, and complete the Epic 2 flow with three
+participants to reach the voting shell. No running BE is required.
+Alternatively use the fixture console setup on the app's development origin:
+
+```js
+const code = 'FIVE00';
+const token = 'mock-token-FIVE00-1';
+const context = await import('/src/api/context.ts');
+const session = await import('/src/lib/session.ts');
+const state = await context.startContext(code, token);
+session.saveSession(code, {
+  participantId: state.me.participantId,
+  participantToken: token,
+});
+const input = {
+  radiusKm: 3,
+  budget: 'NO_PREFERENCE',
+  cuisines: ['NO_PREFERENCE'],
+  dietary: [],
+  allergies: [],
+};
+for (const n of [1, 2, 3]) await context.submitCriteria(code, `mock-token-FIVE00-${n}`, input);
+await context.generateDeck(code, token, { proceedWithSubmittedOnly: true });
+location.assign(`/room/${code}/deck`);
+```
+
+On the resulting voting page, development console verification can exercise the
+foundation without claiming the interactive tasks are complete:
+
+```js
+const store = (await import('/src/stores/voting.ts')).useVotingStore;
+const api = await import('/src/api/voting.ts');
+const token = (await import('/src/lib/session.ts')).getSession('FIVE00').participantToken;
+// These actions are local only; inspect Network to confirm zero ballot POSTs.
+for (const p of store.getState().entry.places) store.getState().choose(p.placeId, 'PASS');
+store.getState().confirm();
+store.getState().cancelConfirm();
+// Emulate an explicit Confirm for the mock API smoke check:
+store.getState().confirm();
+store.getState().submitting();
+const s = store.getState();
+const body = {
+  roundId: s.entry.roundId,
+  deckId: s.entry.deckId,
+  deckVersion: s.entry.deckVersion,
+  choices: s.entry.places.map((p) => ({ placeId: p.placeId, decision: s.choices[p.placeId] })),
+  superLikePlaceId: s.superLikePlaceId,
+};
+await api.submitBallot('FIVE00', token, body); // ACCEPTED; mock event locks the shell
+await api.submitBallot('FIVE00', token, body); // ALREADY_ACCEPTED, same ballot
+await api.getMyBallot('FIVE00', token); // authoritative SUBMITTED
+```
+
+Mock controls: import `mockVotingStore` from `/src/mocks/voting-store.ts` and use
+`configure('FIVE00', {size: 1})`, `{size: 12}` or `{size: 20}` before entry (start
+with an upstream deck large enough). `{error: 'DECK_INVALID'}` and the other
+contract errors simulate rejected reads/writes. `{timeout: true}` simulates a send
+that was not accepted; `{loseResponse: true}` accepts but drops its HTTP response,
+so status recovery can still lock the ballot. Clear with `configure(code, {})`.
+Tests can also force errors with `x-swipeat-mock-error`.
+
+MSW emulates accepted server ballots in `swipeat:mock:ballots:v1` localStorage so
+independent mock tabs share server state. This is **mock server storage**, not
+T10 draft persistence; no production voting code uses it. Room and context mocks
+must be reset along with `mockVotingStore.reset()` for a clean fixture run.
+
+### Integration boundaries
+
+- T10/T11 (Đức) owns draft save/restore/cleanup and editor leases. T03 exports the
+  contract `LocalVoteDraft` type and read-only state hooks; it does not claim
+  refresh restoration, disk cleanup or single-editor enforcement is implemented.
+- T05/T07 (Đức) still implements real Submit/Check Status and terminal events.
+  Their contract shapes are available for MSW now; real integration is T17.
+- Huy's open FE T14/T15 PRs must align with v0.2.1. The older array-only status
+  response and entry without roundId/me must not be reintroduced during merges.
+- Status timestamps have documented equal-time and membership limitations (§4.2).
+  Submitted cannot regress, and authoritative refresh/reconnect updates membership;
+  a future BE monotonic revision is a separate coordinated change.
+- Existing Epic 2 Playwright/CDP scenarios that assert a deck-ready screen now
+  need their downstream expectations updated for the automatic voting handoff by
+  the Epic 3 QA/integration tasks. Do not treat an old deck-screen assertion as
+  proof that the new voting API failed.
+
+Run `npm test`, `npm run lint`, `npm run build` and `npm run format:check`.
+`npm test` includes the T03 schema/API, state machine, mock privacy/idempotency,
+socket/recovery and route handoff tests; it does not run QA Playwright.
+
 ## Troubleshooting
 
 - **Blank page or `Invalid environment variables`** – `.env` has a wrong value; copy `.env.example` again.

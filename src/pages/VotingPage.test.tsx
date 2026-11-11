@@ -1,0 +1,130 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as VotingRealtime from '../lib/voting-realtime';
+import type * as ContextRealtime from '../lib/context-realtime';
+import { routes } from '../routes';
+import { saveSession } from '../lib/session';
+import { startContext, submitCriteria, generateDeck } from '../api/context';
+import { getVoting, submitBallot } from '../api/voting';
+import { mockContextStore } from '../mocks/context-store';
+import { mockRoomStore } from '../mocks/room-store';
+import { mockVotingStore } from '../mocks/voting-store';
+import { criteriaInput } from '../test/context-fixtures';
+import { ballotBody } from '../test/voting-fixtures';
+import { useVotingStore } from '../stores/voting';
+import { http } from 'msw';
+import { server } from '../mocks/server';
+import { env } from '../config/env';
+import { votingEntry } from '../test/voting-fixtures';
+vi.mock('../lib/lobby-realtime', () => ({ watchLobby: vi.fn(() => () => {}) }));
+vi.mock('../lib/voting-realtime', async (original) => {
+  const actual = await original<typeof VotingRealtime>();
+  return {
+    ...actual,
+    watchVoting: (options: Parameters<typeof actual.watchVoting>[0]) =>
+      actual.watchVoting({ ...options, useMock: true }),
+  };
+});
+vi.mock('../lib/context-realtime', async (original) => {
+  const actual = await original<typeof ContextRealtime>();
+  return {
+    ...actual,
+    watchContext: (options: Parameters<typeof actual.watchContext>[0]) =>
+      actual.watchContext({ ...options, useMock: true }),
+  };
+});
+const code = 'FIVE00',
+  token = 'mock-token-FIVE00-1';
+beforeEach(async () => {
+  localStorage.clear();
+  mockRoomStore.reset();
+  mockContextStore.reset();
+  mockVotingStore.reset();
+  useVotingStore.getState().reset();
+  const state = await startContext(code, token);
+  saveSession(code, { participantId: state.me.participantId, participantToken: token });
+});
+async function ready() {
+  await Promise.all(
+    [1, 2, 3].map((n) => submitCriteria(code, `mock-token-${code}-${n}`, criteriaInput)),
+  );
+  await generateDeck(code, token, { proceedWithSubmittedOnly: true });
+}
+function open(path = `/rooms/${code}/vote`) {
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  const view = render(<RouterProvider router={router} />);
+  return { ...view, router };
+}
+describe('T03 vote route shells and Epic 2 handoff', () => {
+  it('does not render an inherited same-room snapshot while the new observer recovers', async () => {
+    await ready();
+    const inherited = { roomCode: code, participantId: votingEntry().me.participantId };
+    const old = votingEntry();
+    old.roster[0]!.displayName = 'Previous private session';
+    useVotingStore.getState().activate(inherited);
+    useVotingStore.getState().recover(inherited, old);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(
+        `${env.apiUrl}/api/v1/rooms/${code}/voting`,
+        async () => {
+          await gate;
+          return undefined;
+        },
+        { once: true },
+      ),
+    );
+    open();
+    expect(screen.queryByText('Previous private session')).not.toBeInTheDocument();
+    release();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    expect(screen.queryByText('Previous private session')).not.toBeInTheDocument();
+  });
+  it('automatically enters voting after generation with no extra Host action', async () => {
+    await ready();
+    const { router } = open(`/room/${code}/deck`);
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    expect(router.state.location.pathname).toBe(`/rooms/${code}/vote`);
+    expect(screen.getByText('Card 1 of 20')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Voting status' })).toBeInTheDocument();
+  });
+  it('keeps local transitions private and renders the submitted shell after authoritative acceptance', async () => {
+    await ready();
+    open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    act(() => {
+      for (const p of useVotingStore.getState().entry!.places)
+        useVotingStore.getState().choose(p.placeId, 'PASS');
+      useVotingStore.getState().confirm();
+    });
+    expect(screen.getByRole('heading', { name: 'Review your choices' })).toBeInTheDocument();
+    expect(mockVotingStore.mine(code, token).myStatus).toBe('PENDING');
+    await act(() => submitBallot(code, token, ballotBody(useVotingStore.getState().entry!)));
+    await screen.findByRole('heading', { name: 'Vote submitted' });
+    expect(useVotingStore.getState().choices).toEqual({});
+    expect((await getVoting(code, token)).myStatus).toBe('SUBMITTED');
+  });
+  it('shows a safe invalid-deck error and does not create any choices', async () => {
+    await ready();
+    mockVotingStore.configure(code, { error: 'DECK_INVALID' });
+    open();
+    await screen.findByRole('heading', { name: 'Unable to load voting' });
+    expect(screen.getByRole('alert')).toHaveTextContent('places could not be loaded');
+    expect(useVotingStore.getState().choices).toEqual({});
+  });
+  it('rejects malformed codes before connecting and clears scoped data on unmount', async () => {
+    const view = open('/rooms/BAD/vote');
+    await screen.findByRole('heading', { name: 'Invalid room code' });
+    view.unmount();
+    await ready();
+    const next = open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    next.unmount();
+    expect(useVotingStore.getState().entry).toBeNull();
+  });
+});

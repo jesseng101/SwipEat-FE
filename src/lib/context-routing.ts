@@ -36,7 +36,7 @@ export function contextRoute(
   if (viewingStatus && (state.me.inRound || state.me.role === 'HOST') && !state.deck)
     return `${base}/status`;
   if (!state.me.inRound) return base;
-  if (state.round.phase === 'DECK_READY') return `${base}/deck`;
+  if (state.round.phase === 'DECK_READY') return `/rooms/${encodeURIComponent(roomCode)}/vote`;
   // An open edit view may show the read-only form while generation starts.
   if (editing && ['COLLECTING', 'NO_MATCH', 'GENERATING'].includes(state.round.phase))
     return `${base}/criteria`;
