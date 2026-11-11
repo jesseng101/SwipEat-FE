@@ -305,6 +305,38 @@ describe('VotingSubmittedPage', () => {
     expect(screen.queryByText('Submission Failed')).not.toBeInTheDocument();
   });
 
+  it('regression: unrelated 409 reaches the appropriate error state while ROUND_NOT_READY remains waiting', async () => {
+    const submittedRoster: ParticipantVoteStatusDto[] = [
+      {
+        participantId: myParticipantId,
+        displayName: 'Quang Huy',
+        isHost: true,
+        status: 'SUBMITTED',
+      },
+    ];
+
+    // Initial load succeeds and establishes authoritative SUBMITTED status
+    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(submittedRoster);
+
+    renderPage();
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+
+    // Later reconnect / status call returns an unrelated 409 conflict error (NOT ROUND_NOT_READY)
+    getStatusSpy.mockRejectedValue(
+      new ApiError('VOTE_CONFLICT', 'Vote already recorded conflict', 409),
+    );
+
+    // Simulate socket reconnect trigger
+    socketListeners['disconnect']?.forEach((cb) => cb());
+    socketListeners['connect']?.forEach((cb) => cb());
+
+    // Unrelated 409 must NOT be silently swallowed; must reach error state
+    expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
+    expect(screen.getByText('Submission Failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
+  });
+
   it('handles room:closed socket event by clearing draft and transitioning to terminal error state (BR-18, FR-34)', async () => {
     const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
     const mockRoster: ParticipantVoteStatusDto[] = [

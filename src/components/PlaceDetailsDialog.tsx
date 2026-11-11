@@ -21,8 +21,8 @@ export function PlaceDetailsDialog({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
-  const distance = place.distanceKm ?? place.estimatedDistance;
-  const imageUrl = place.photoUrl || place.image;
+  const distance = place.distanceKm;
+  const imageUrl = place.photoUrl;
 
   // Reuse 3s fallback & error logic in dialog (BR-29, FR-37, VE-21)
   const { showPlaceholder, handleImageLoad, handleImageError } = useImageFallback(imageUrl, 3000);

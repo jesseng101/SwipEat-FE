@@ -55,6 +55,40 @@ export function VotingSubmittedPage() {
     let onRoomExpired: (() => void) | null = null;
     let onSessionEnded: (() => void) | null = null;
 
+    const handleError = (err: unknown) => {
+      if (isCancelled) return;
+      setLoading(false);
+      if (err instanceof ApiError) {
+        // Inspect server error codes before broad HTTP statuses (Requirement 3)
+        if (
+          err.code === 'ROOM_CLOSED' ||
+          err.code === 'ROOM_EXPIRED' ||
+          err.code === 'INVALID_SESSION' ||
+          err.code === 'SESSION_EXPIRED' ||
+          err.status === 401
+        ) {
+          handleTerminal(err.code || 'INVALID_SESSION');
+          return;
+        }
+        if (err.code === 'NOT_A_PARTICIPANT' || err.code === 'NOT_ROUND_PARTICIPANT') {
+          setErrorState({ kind: 'late-joiner', errorCode: err.code });
+          return;
+        }
+        if (err.code === 'ROUND_NOT_READY' && hasSubmittedRef.current) {
+          // Participant already reached Submitted and Epic 4 is beginning.
+          // Keep truthful waiting/results transition; do not show Submission Failed/Retry.
+          return;
+        }
+        if (err.code === 'DECK_INVALID' || err.code === 'DECK_NOT_FOUND') {
+          setErrorState({ kind: 'upstream-deck', errorCode: err.code });
+          return;
+        }
+        setErrorState({ kind: 'rejected', errorCode: err.code });
+      } else {
+        setErrorState({ kind: 'rejected', errorCode: 'NETWORK_ERROR' });
+      }
+    };
+
     async function initialize() {
       try {
         const initialRoster = await getVotingStatus(roomCode!, session!.participantToken);
@@ -92,15 +126,7 @@ export function VotingSubmittedPage() {
             setRoster(updatedRoster);
           },
           onError: (err) => {
-            if (isCancelled) return;
-            // If already submitted and 409 ROUND_NOT_READY occurs as Epic 4 begins, keep waiting screen
-            if (
-              err instanceof ApiError &&
-              (err.code === 'ROUND_NOT_READY' || err.status === 409) &&
-              hasSubmittedRef.current
-            ) {
-              return;
-            }
+            handleError(err);
           },
         });
 
@@ -123,40 +149,7 @@ export function VotingSubmittedPage() {
           socket.connect();
         }
       } catch (err) {
-        if (isCancelled) return;
-        setLoading(false);
-        if (err instanceof ApiError) {
-          // Inspect server error codes before broad HTTP statuses (Requirement 3)
-          if (
-            err.code === 'ROOM_CLOSED' ||
-            err.code === 'ROOM_EXPIRED' ||
-            err.code === 'INVALID_SESSION' ||
-            err.code === 'SESSION_EXPIRED' ||
-            err.status === 401
-          ) {
-            handleTerminal(err.code || 'INVALID_SESSION');
-            return;
-          }
-          if (err.code === 'NOT_A_PARTICIPANT' || err.code === 'NOT_ROUND_PARTICIPANT') {
-            setErrorState({ kind: 'late-joiner', errorCode: err.code });
-            return;
-          }
-          if (
-            (err.code === 'ROUND_NOT_READY' || err.status === 409) &&
-            hasSubmittedRef.current
-          ) {
-            // Participant already reached Submitted and Epic 4 is beginning.
-            // Keep truthful waiting/results transition; do not show Submission Failed/Retry.
-            return;
-          }
-          if (err.code === 'DECK_INVALID' || err.code === 'DECK_NOT_FOUND') {
-            setErrorState({ kind: 'upstream-deck', errorCode: err.code });
-            return;
-          }
-          setErrorState({ kind: 'rejected', errorCode: err.code });
-        } else {
-          setErrorState({ kind: 'rejected', errorCode: 'NETWORK_ERROR' });
-        }
+        handleError(err);
       }
     }
 
