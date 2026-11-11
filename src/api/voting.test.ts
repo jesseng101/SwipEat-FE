@@ -5,6 +5,7 @@ import {
   votingEntrySchema,
   votingPlaceSnapshotSchema,
   votingRosterSchema,
+  votingStatusSchema,
 } from './voting';
 
 describe('voting API schemas', () => {
@@ -28,44 +29,43 @@ describe('voting API schemas', () => {
     expect(() => participantVoteStatusSchema.parse(invalid)).toThrow();
   });
 
-  it('validates a voting place snapshot', () => {
+  it('validates a voting place snapshot from real backend (no image or estimatedDistance)', () => {
     const valid = {
       placeId: 'pl-1',
       rank: 1,
       name: 'Banh Mi Huynh Hoa',
       photoUrl: 'https://example.com/bm.jpg',
-      image: 'https://example.com/bm.jpg',
       menuPreview: 'Banh mi dac biet',
       address: '26 Le Thi Rieng, D1',
       priceLevel: 'BUDGET',
       rating: 4.8,
       distanceKm: 0.8,
-      estimatedDistance: 0.8,
     };
     expect(votingPlaceSnapshotSchema.parse(valid)).toEqual(valid);
   });
 
-  it('validates full voting entry response', () => {
+  it('validates full voting entry response matching BE contract v0.2.x', () => {
     const entry = {
+      roundId: '5e1d7c3a-0b2f-4c8e-9d61-0123456789ab',
       deckId: 'deck-123',
       deckVersion: 1,
+      me: {
+        participantId: 'p-1',
+      },
       places: [
         {
           placeId: 'pl-1',
           rank: 1,
           name: 'Pho Hoa',
           photoUrl: 'https://example.com/pho.jpg',
-          image: 'https://example.com/pho.jpg',
           menuPreview: 'Pho Bo',
           address: 'Pasteur, D3',
           priceLevel: 'MODERATE',
           rating: 4.5,
           distanceKm: 1.5,
-          estimatedDistance: 1.5,
         },
       ],
       myStatus: 'PENDING',
-      status: 'PENDING',
       roster: [
         {
           participantId: 'p-1',
@@ -84,5 +84,22 @@ describe('voting API schemas', () => {
 
     expect(votingEntrySchema.parse(entry)).toEqual(entry);
     expect(votingRosterSchema.parse(entry.roster)).toHaveLength(2);
+  });
+
+  it('validates voting status response with roundId and updatedAt', () => {
+    const statusPayload = {
+      roundId: 'round-abc',
+      roster: [
+        {
+          participantId: 'p-1',
+          displayName: 'Host User',
+          isHost: true,
+          status: 'SUBMITTED',
+        },
+      ],
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    };
+
+    expect(votingStatusSchema.parse(statusPayload)).toEqual(statusPayload);
   });
 });

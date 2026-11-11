@@ -2,7 +2,12 @@ import { z } from 'zod';
 
 import { ApiError, apiRequest } from './client';
 import { priceLevelSchema } from './context-schemas';
-import type { ParticipantVoteStatusDto, VotingEntryDto, VotingPlaceSnapshotDto } from './types';
+import type {
+  ParticipantVoteStatusDto,
+  VotingEntryDto,
+  VotingPlaceSnapshotDto,
+  VotingStatusDto,
+} from './types';
 import { roomCodeSchema } from '../lib/validation';
 
 export const participantVoteStatusSchema = z.object({
@@ -19,23 +24,35 @@ export const votingPlaceSnapshotSchema = z.object({
   rank: z.number().int().positive(),
   name: z.string().min(1),
   photoUrl: z.string(),
-  image: z.string(),
+  image: z.string().optional(),
   menuPreview: z.string(),
   address: z.string(),
   priceLevel: priceLevelSchema.nullable(),
   rating: z.number().nullable(),
   distanceKm: z.number(),
-  estimatedDistance: z.number(),
+  estimatedDistance: z.number().optional(),
 }) satisfies z.ZodType<VotingPlaceSnapshotDto>;
 
 export const votingEntrySchema = z.object({
+  roundId: z.string().optional(),
   deckId: z.string().min(1),
   deckVersion: z.number().int().positive(),
+  me: z.object({ participantId: z.string().min(1) }).optional(),
   places: z.array(votingPlaceSnapshotSchema),
   myStatus: z.enum(['PENDING', 'SUBMITTED']),
-  status: z.enum(['PENDING', 'SUBMITTED']),
   roster: votingRosterSchema,
 }) satisfies z.ZodType<VotingEntryDto>;
+
+export const votingStatusSchema = z.object({
+  roundId: z.string().optional(),
+  roster: votingRosterSchema,
+  updatedAt: z.string().optional(),
+}) satisfies z.ZodType<VotingStatusDto>;
+
+export const votingStatusResponseSchema = z.union([
+  votingStatusSchema,
+  votingRosterSchema.transform((roster) => ({ roster })),
+]);
 
 function roomVotingPath(roomCode: string): string {
   const parsed = roomCodeSchema.safeParse(roomCode.trim().toUpperCase());
@@ -67,10 +84,10 @@ export function getVotingStatus(
   roomCode: string,
   token: string,
   signal?: AbortSignal,
-): Promise<ParticipantVoteStatusDto[]> {
-  return apiRequest<ParticipantVoteStatusDto[]>(`${roomVotingPath(roomCode)}/status`, {
+): Promise<VotingStatusDto> {
+  return apiRequest<VotingStatusDto>(`${roomVotingPath(roomCode)}/status`, {
     token,
     signal,
-    schema: votingRosterSchema,
+    schema: votingStatusResponseSchema,
   });
 }

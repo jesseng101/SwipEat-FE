@@ -333,24 +333,33 @@ export interface VotingPlaceSnapshotDto {
   rank: number;
   name: string;
   photoUrl: string;
-  image: string;
+  /** @deprecated Obsolete in BE contract v0.2+; optional for PR #31 compatibility */
+  image?: string;
   menuPreview: string;
   address: string;
   priceLevel: PriceLevel | null;
   rating: number | null;
   distanceKm: number;
-  estimatedDistance: number;
+  /** @deprecated Obsolete in BE contract v0.2+; optional for PR #31 compatibility */
+  estimatedDistance?: number;
 }
 
 export interface VotingEntryDto {
+  roundId?: string;
   deckId: string;
   deckVersion: number;
+  me?: {
+    participantId: string;
+  };
   places: VotingPlaceSnapshotDto[];
   myStatus: VotingParticipantStatus;
-  status: VotingParticipantStatus;
   roster: ParticipantVoteStatusDto[];
 }
 
-export interface VoteStatusChangedPayload {
+export interface VotingStatusDto {
+  roundId?: string;
   roster: ParticipantVoteStatusDto[];
+  updatedAt?: string;
 }
+
+export type VoteStatusChangedPayload = VotingStatusDto;

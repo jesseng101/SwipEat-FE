@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as votingApi from '../api/voting';
-import type { ParticipantVoteStatusDto } from '../api/types';
+import type { ParticipantVoteStatusDto, VotingStatusDto } from '../api/types';
 import type { LobbySocket } from './socket';
 import { watchVoteStatus } from './voting-realtime';
 
@@ -87,7 +87,7 @@ describe('watchVoteStatus', () => {
       off: vi.fn(),
     } as unknown as LobbySocket;
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue([]);
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({ roster: [] });
 
     const onRoster = vi.fn();
     watchVoteStatus({
@@ -128,7 +128,7 @@ describe('watchVoteStatus', () => {
       },
     ];
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(serverRoster);
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({ roster: serverRoster });
 
     const onRoster = vi.fn();
     watchVoteStatus({
@@ -157,8 +157,8 @@ describe('watchVoteStatus', () => {
       off: vi.fn(),
     } as unknown as LobbySocket;
 
-    let resolveFetch!: (value: ParticipantVoteStatusDto[]) => void;
-    const slowFetchPromise = new Promise<ParticipantVoteStatusDto[]>((resolve) => {
+    let resolveFetch!: (value: VotingStatusDto) => void;
+    const slowFetchPromise = new Promise<VotingStatusDto>((resolve) => {
       resolveFetch = resolve;
     });
 
@@ -187,10 +187,154 @@ describe('watchVoteStatus', () => {
     const staleRoster: ParticipantVoteStatusDto[] = [
       { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' },
     ];
-    resolveFetch(staleRoster);
+    resolveFetch({ roster: staleRoster });
     await connectPromise;
 
     // The stale response should NOT overwrite the newer socket roster
     expect(onRoster).not.toHaveBeenCalledWith(staleRoster);
+  });
+
+  it('discards out-of-order socket events with older updatedAt', () => {
+    const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+    const mockSocket = {
+      connected: true,
+      on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        listeners[event] = listeners[event] || [];
+        listeners[event].push(fn);
+      }),
+      off: vi.fn(),
+    } as unknown as LobbySocket;
+
+    const onRoster = vi.fn();
+    watchVoteStatus({
+      socket: mockSocket,
+      roomCode: 'AB12CD',
+      token: 'mock-token',
+      onRoster,
+    });
+
+    const newerRoster: ParticipantVoteStatusDto[] = [
+      { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+    ];
+    const olderRoster: ParticipantVoteStatusDto[] = [
+      { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' },
+    ];
+
+    // Newer event arrives first
+    listeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roster: newerRoster,
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      }),
+    );
+    expect(onRoster).toHaveBeenCalledWith(newerRoster);
+
+    // Stale/out-of-order event arrives later
+    listeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roster: olderRoster,
+        updatedAt: '2026-11-10T14:20:00.000Z',
+      }),
+    );
+    // Should NOT have called onRoster with the older roster
+    expect(onRoster).not.toHaveBeenCalledWith(olderRoster);
+  });
+
+  it('discards stale REST reconciliation response when updatedAt is older than received socket event', async () => {
+    const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+    const mockSocket = {
+      connected: false,
+      on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        listeners[event] = listeners[event] || [];
+        listeners[event].push(fn);
+      }),
+      off: vi.fn(),
+    } as unknown as LobbySocket;
+
+    const socketRoster: ParticipantVoteStatusDto[] = [
+      { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+    ];
+    const staleRestRoster: ParticipantVoteStatusDto[] = [
+      { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' },
+    ];
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({
+      roundId: 'round-1',
+      roster: staleRestRoster,
+      updatedAt: '2026-11-10T14:15:00.000Z',
+    });
+
+    const onRoster = vi.fn();
+    watchVoteStatus({
+      socket: mockSocket,
+      roomCode: 'AB12CD',
+      token: 'mock-token',
+      onRoster,
+    });
+
+    // Socket event with newer timestamp arrives
+    listeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roundId: 'round-1',
+        roster: socketRoster,
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      }),
+    );
+    expect(onRoster).toHaveBeenCalledWith(socketRoster);
+
+    // Reconnect fires and resolves with older updatedAt REST data
+    listeners['disconnect']?.[0]?.();
+    await listeners['connect']?.[0]?.();
+
+    expect(onRoster).not.toHaveBeenCalledWith(staleRestRoster);
+  });
+
+  it('applies newer REST reconciliation response when updatedAt is newer than socket event', async () => {
+    const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+    const mockSocket = {
+      connected: false,
+      on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        listeners[event] = listeners[event] || [];
+        listeners[event].push(fn);
+      }),
+      off: vi.fn(),
+    } as unknown as LobbySocket;
+
+    const socketRoster: ParticipantVoteStatusDto[] = [
+      { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' },
+    ];
+    const newerRestRoster: ParticipantVoteStatusDto[] = [
+      { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+    ];
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue({
+      roundId: 'round-1',
+      roster: newerRestRoster,
+      updatedAt: '2026-11-10T14:35:00.000Z',
+    });
+
+    const onRoster = vi.fn();
+    watchVoteStatus({
+      socket: mockSocket,
+      roomCode: 'AB12CD',
+      token: 'mock-token',
+      onRoster,
+    });
+
+    // Initial socket event
+    listeners['vote:status-changed']?.forEach((cb) =>
+      cb({
+        roundId: 'round-1',
+        roster: socketRoster,
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      }),
+    );
+    expect(onRoster).toHaveBeenCalledWith(socketRoster);
+
+    // Reconnect fetches newer status
+    listeners['disconnect']?.[0]?.();
+    await listeners['connect']?.[0]?.();
+
+    expect(onRoster).toHaveBeenCalledWith(newerRestRoster);
   });
 });
