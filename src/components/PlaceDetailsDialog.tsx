@@ -2,34 +2,76 @@ import { useEffect, useId, useRef } from 'react';
 
 import type { PlaceCardData } from './PlaceCard';
 import { formatDistance, formatPriceLevel, formatRating, formatTag } from '../lib/place-format';
-import { useImageFallback } from '../lib/use-image-fallback';
+import { useImageFallback, type ImageStatus } from '../lib/use-image-fallback';
 
 export interface PlaceDetailsDialogProps {
   place: PlaceCardData;
   isOpen: boolean;
   onClose: () => void;
   triggerRef?: React.RefObject<HTMLElement | null>;
+  imageStatus?: ImageStatus;
+  onImageLoad?: () => void;
+  onImageError?: () => void;
 }
 
-export function PlaceDetailsDialog({
+/**
+ * View Details sheet/modal (WF-01, BR-04, BR-29, FR-05, FR-37, VE-21).
+ * Mounts dialog body and image logic only while open to prevent fallback timers from running while closed.
+ */
+export function PlaceDetailsDialog(props: PlaceDetailsDialogProps) {
+  if (!props.isOpen) return null;
+
+  if (props.imageStatus !== undefined) {
+    return (
+      <PlaceDetailsDialogModal
+        {...props}
+        imageStatus={props.imageStatus}
+        onImageLoad={props.onImageLoad}
+        onImageError={props.onImageError}
+      />
+    );
+  }
+
+  return <StandalonePlaceDetailsDialogModal {...props} />;
+}
+
+function StandalonePlaceDetailsDialogModal(props: PlaceDetailsDialogProps) {
+  const imageUrl = props.place.photoUrl;
+  const { imageStatus, handleImageLoad, handleImageError } = useImageFallback(imageUrl, 3000);
+
+  return (
+    <PlaceDetailsDialogModal
+      {...props}
+      imageStatus={imageStatus}
+      onImageLoad={handleImageLoad}
+      onImageError={handleImageError}
+    />
+  );
+}
+
+interface PlaceDetailsDialogModalProps extends PlaceDetailsDialogProps {
+  imageStatus: ImageStatus;
+  onImageLoad?: () => void;
+  onImageError?: () => void;
+}
+
+function PlaceDetailsDialogModal({
   place,
-  isOpen,
   onClose,
   triggerRef,
-}: PlaceDetailsDialogProps) {
+  imageStatus,
+  onImageLoad,
+  onImageError,
+}: PlaceDetailsDialogModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
   const distance = place.distanceKm;
   const imageUrl = place.photoUrl;
-
-  // Reuse 3s fallback & error logic in dialog (BR-29, FR-37, VE-21)
-  const { showPlaceholder, handleImageLoad, handleImageError } = useImageFallback(imageUrl, 3000);
+  const showPlaceholder = imageStatus === 'error' || imageStatus === 'timeout' || !imageUrl;
 
   useEffect(() => {
-    if (!isOpen) return;
-
     const dialog = dialogRef.current;
     const trigger = triggerRef?.current ?? (document.activeElement as HTMLElement | null);
 
@@ -55,9 +97,7 @@ export function PlaceDetailsDialog({
         trigger.focus();
       }
     };
-  }, [isOpen, triggerRef]);
-
-  if (!isOpen) return null;
+  }, [triggerRef]);
 
   return (
     <dialog
@@ -67,12 +107,6 @@ export function PlaceDetailsDialog({
       onCancel={(e) => {
         e.preventDefault();
         onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          onClose();
-        }
       }}
       onClick={(e) => {
         if (e.target === dialogRef.current) {
@@ -108,23 +142,28 @@ export function PlaceDetailsDialog({
         <div className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl bg-stone-100">
           {showPlaceholder ? (
             <div
+              role="img"
+              aria-label={`Photo not available for ${place.name}`}
               data-testid="modal-image-placeholder"
               className="flex size-full flex-col items-center justify-center p-4 text-center text-stone-500"
             >
               <img
                 src="data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2378716c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E"
-                alt={`Photo not available for ${place.name}`}
+                alt=""
+                aria-hidden="true"
                 className="size-12 opacity-50"
               />
-              <span className="mt-2 text-xs font-semibold text-stone-500">Photo not available</span>
+              <span aria-hidden="true" className="mt-2 text-xs font-semibold text-stone-500">
+                Photo not available
+              </span>
             </div>
           ) : (
             <img
               src={imageUrl}
               alt={place.name}
               data-testid="modal-place-image"
-              onLoad={handleImageLoad}
-              onError={handleImageError}
+              onLoad={onImageLoad}
+              onError={onImageError}
               className="size-full object-cover"
             />
           )}

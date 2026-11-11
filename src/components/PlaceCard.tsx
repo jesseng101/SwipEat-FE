@@ -90,15 +90,20 @@ export function PlaceCard({
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-stone-100">
         {showPlaceholder ? (
           <div
+            role="img"
+            aria-label={`Photo not available for ${place.name}`}
             data-testid="place-image-placeholder"
             className="flex size-full flex-col items-center justify-center bg-stone-100 p-6 text-center text-stone-500"
           >
             <img
               src="data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2378716c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E"
-              alt={`Photo not available for ${place.name}`}
+              alt=""
+              aria-hidden="true"
               className="size-14 opacity-50"
             />
-            <span className="mt-2 text-xs font-semibold text-stone-500">Photo not available</span>
+            <span aria-hidden="true" className="mt-2 text-xs font-semibold text-stone-500">
+              Photo not available
+            </span>
           </div>
         ) : (
           <>
@@ -121,12 +126,10 @@ export function PlaceCard({
           </>
         )}
 
-        {/* Progress Badge: "Card i of N" with role="status" (FR-38, NFR-11) */}
+        {/* Visible Progress Badge (FR-38, NFR-11 - announced exactly once via sr-only polite live region above) */}
         <div className="absolute top-3 left-3">
           <span
-            role="status"
             data-testid="place-progress"
-            aria-label={`Card ${currentIndex + 1} of ${totalCards}`}
             className="inline-flex items-center rounded-full border border-line/60 bg-surface/90 px-3 py-1 text-xs font-bold text-ink shadow-xs backdrop-blur-sm"
           >
             Card {currentIndex + 1} of {totalCards}
@@ -206,12 +209,15 @@ export function PlaceCard({
         </div>
       </div>
 
-      {/* View Details Sheet/Modal */}
+      {/* View Details Sheet/Modal with safely shared imageStatus (AC-02.3, BR-29, FR-37) */}
       <PlaceDetailsDialog
         place={place}
         isOpen={isDetailsOpen}
         onClose={handleCloseDetails}
         triggerRef={triggerRef}
+        imageStatus={imageStatus}
+        onImageLoad={handleImageLoad}
+        onImageError={handleImageError}
       />
     </article>
   );
