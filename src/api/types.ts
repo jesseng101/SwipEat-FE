@@ -316,3 +316,34 @@ export interface ContextServerToClientEvents {
     error: { code: 'GENERATION_FAILED'; message: string };
   }) => void;
 }
+
+// ─── EPIC 3 – Voting & Place Snapshots (§contract v1.0) ─────────────────────
+
+export type VotingParticipantStatus = 'PENDING' | 'SUBMITTED';
+
+export interface ParticipantVoteStatusDto {
+  participantId: string;
+  displayName: string;
+  isHost: boolean;
+  status: VotingParticipantStatus;
+}
+
+export interface VotingPlaceSnapshotDto {
+  placeId: string;
+  rank: number;
+  name: string;
+  photoUrl: string;
+  menuPreview: string;
+  address: string;
+  priceLevel: PriceLevel | null;
+  rating: number | null;
+  distanceKm: number;
+}
+
+export interface VotingEntryDto {
+  deckId: string;
+  deckVersion: number;
+  places: VotingPlaceSnapshotDto[];
+  myStatus: VotingParticipantStatus;
+  roster: ParticipantVoteStatusDto[];
+}
