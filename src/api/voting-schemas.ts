@@ -13,7 +13,7 @@ export const participantVoteStatusSchema = z.object({
   isHost: z.boolean(),
   status: z.enum(['PENDING', 'SUBMITTED']),
 });
-const rosterSchema = z
+export const votingRosterSchema = z
   .array(participantVoteStatusSchema)
   .refine(
     (rows) => new Set(rows.map((p) => p.participantId)).size === rows.length,
@@ -38,7 +38,7 @@ export const votingEntrySchema = z
     me: z.object({ participantId: id }),
     places: z.array(votingPlaceSnapshotSchema).min(1).max(20),
     myStatus: z.enum(['PENDING', 'SUBMITTED']),
-    roster: rosterSchema,
+    roster: votingRosterSchema,
   })
   .refine(
     (v) =>
@@ -52,7 +52,7 @@ export const votingEntrySchema = z
   );
 export const votingStatusSchema = z.object({
   roundId: id,
-  roster: rosterSchema,
+  roster: votingRosterSchema,
   updatedAt: timestamp,
 });
 export const submitBallotBodySchema = z.strictObject({

@@ -1,6 +1,6 @@
 import { waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../config/env';
 import { server } from '../mocks/server';
 import { mockRoomStore } from '../mocks/room-store';
@@ -48,6 +48,80 @@ async function open() {
   return { store, observer };
 }
 describe('T03 voting realtime lifecycle', () => {
+  it('preserves a submitting vote on a failed refresh and recovers later acceptance', async () => {
+    const { store, observer } = await open();
+    for (const p of store.getState().entry!.places) store.getState().choose(p.placeId, 'PASS');
+    store.getState().confirm();
+    store.getState().submitting();
+    server.use(http.get(api, () => HttpResponse.error(), { once: true }));
+    await observer.refresh();
+    expect(store.getState().phase).toBe('SUBMITTING');
+    expect(Object.keys(store.getState().choices)).toHaveLength(12);
+    expect(store.getState().error).toBe('NETWORK_ERROR');
+    const entry = votingEntry();
+    entry.myStatus = 'SUBMITTED';
+    entry.roster[0]!.status = 'SUBMITTED';
+    server.use(
+      http.get(api, () => HttpResponse.json(entry)),
+      http.get(`${api}/status`, () => HttpResponse.json(votingStatus(entry))),
+    );
+    await observer.refresh();
+    expect(store.getState().phase).toBe('SUBMITTED');
+    expect(store.getState().choices).toEqual({});
+  });
+  it('keeps a newer socket removal when stale reconnect reads finish later', async () => {
+    const { store, observer } = await open();
+    const stale = votingEntry();
+    stale.roster.push({
+      ...stale.roster[0]!,
+      participantId: '00000000-0000-4000-8000-000000000102',
+      displayName: 'Departed',
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(api, async () => {
+        await gate;
+        return HttpResponse.json(stale);
+      }),
+      http.get(`${api}/status`, () => HttpResponse.json(votingStatus(stale))),
+    );
+    const pending = observer.refresh();
+    socket.server('vote:status-changed', {
+      ...votingStatus(),
+      updatedAt: '2026-11-11T00:01:00.000Z',
+    });
+    release();
+    await pending;
+    expect(store.getState().roster.map((p) => p.displayName)).toEqual(['Thy']);
+    expect(store.getState().updatedAt).toBe('2026-11-11T00:01:00.000Z');
+  });
+  it('skips a fresh visibility refresh but refreshes after the idle threshold', async () => {
+    await open();
+    const reads = vi.fn();
+    server.use(
+      http.get(api, () => {
+        reads();
+        return HttpResponse.json(votingEntry());
+      }),
+    );
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(reads).not.toHaveBeenCalled();
+      clock.mockReturnValue(now + 31_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+    } finally {
+      clock.mockRestore();
+      visibility.mockRestore();
+    }
+  });
   it('ignores malformed or unrelated room-terminal events without crashing', async () => {
     const { store } = await open();
     socket.server('room:closed', null);

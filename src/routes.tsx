@@ -22,15 +22,11 @@ export const routes: RouteObject[] = [
       { path: '/create', element: <CreateRoomPage /> },
       { path: '/join/:roomCode', element: <JoinRoomPage /> },
       {
-        path: '/rooms/:roomCode',
-        element: <RoomConnectionBoundary />,
-        children: [{ path: 'vote', element: <VotingPage /> }],
-      },
-      {
         path: '/room/:roomCode',
         element: <RoomConnectionBoundary />,
         children: [
           { index: true, element: <LobbyPage /> },
+          { path: 'vote', element: <VotingPage /> },
           {
             element: <ContextBoundary />,
             children: [

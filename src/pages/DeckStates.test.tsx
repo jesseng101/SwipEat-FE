@@ -1,3 +1,8 @@
+import type * as Environment from '../config/env';
+vi.mock('../config/env', async (original) => {
+  const actual = await original<typeof Environment>();
+  return { env: { ...actual.env, enableEpic3Voting: true } };
+});
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -104,7 +109,7 @@ describe('T14 generation, deck ready and no-match states', () => {
       await screen.findByRole('heading', { name: 'Generating Master Deck' });
       await act(() => finish(job));
       await screen.findByRole('heading', { name: 'Evaluate places' });
-      expect(router.state.location.pathname).toBe(`/rooms/${code}/vote`);
+      expect(router.state.location.pathname).toBe(`/room/${code}/vote`);
       expect(
         screen.queryByRole('button', { name: /Continue to Evaluation/i }),
       ).not.toBeInTheDocument();

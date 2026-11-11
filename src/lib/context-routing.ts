@@ -1,4 +1,5 @@
 import type { ContextStateDto } from '../api/types';
+import { env } from '../config/env';
 import type { ContextScope, ContextStore } from '../stores/context';
 
 export function isBlockingContextError(code: string | null): boolean {
@@ -36,7 +37,8 @@ export function contextRoute(
   if (viewingStatus && (state.me.inRound || state.me.role === 'HOST') && !state.deck)
     return `${base}/status`;
   if (!state.me.inRound) return base;
-  if (state.round.phase === 'DECK_READY') return `/rooms/${encodeURIComponent(roomCode)}/vote`;
+  if (state.round.phase === 'DECK_READY')
+    return `${base}/${env.enableEpic3Voting ? 'vote' : 'deck'}`;
   // An open edit view may show the read-only form while generation starts.
   if (editing && ['COLLECTING', 'NO_MATCH', 'GENERATING'].includes(state.round.phase))
     return `${base}/criteria`;

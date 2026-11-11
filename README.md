@@ -1107,7 +1107,9 @@ Browser tests drive the real frontend and backend with one isolated browser per 
 ## Epic 3 foundation (T03, AB#84)
 
 Baseline: Epic 3 BA specification v1.2 (03 Nov 2026) and
-[API/socket contract v0.2.1](docs/api-contract-epic3.md), copied from BE `7cdd237`.
+[API/socket contract](https://github.com/jesseng101/SwipEat-BE/blob/dev/docs/api-contract-epic3.md).
+T03 was validated against v0.2.1 at BE `7cdd237`; the BE document is the single source of truth.
+No contract copy is maintained in this repo.
 The contract is the transport source of truth when older task examples differ:
 status uses `{roundId, roster, updatedAt}`, and the draft key/schema follows §6.
 
@@ -1120,7 +1122,7 @@ status uses `{roundId, roster, updatedAt}`, and the draft key/schema follows §6
 - `src/lib/voting-realtime.ts`: shares the room transport, recovers on reconnect,
   ignores other-round/older events, makes Submitted absorbing even at equal
   timestamps, and clears scoped content on terminal/session change/unmount.
-- Included participants automatically enter `/rooms/:roomCode/vote` after Epic 2
+- With `VITE_ENABLE_EPIC3_VOTING=true`, included participants enter `/room/:roomCode/vote` after Epic 2
   DECK_READY. Existing `/room/:code/deck` links also hand off there. Waiting and
   excluded participants remain in Lobby, including a Host outside the round.
 - `VotingPage` is a read-only foundation shell using Huy's T08 PlaceCard and the
@@ -1129,7 +1131,7 @@ status uses `{roundId, roster, updatedAt}`, and the draft key/schema follows §6
 
 ### Mock development and verification
 
-Set `VITE_USE_MOCK=true`, restart Vite, and complete the Epic 2 flow with three
+Set `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`, restart Vite, and complete the Epic 2 flow with three
 participants to reach the voting shell. No running BE is required.
 Alternatively use the fixture console setup on the app's development origin:
 
@@ -1202,15 +1204,36 @@ must be reset along with `mockVotingStore.reset()` for a clean fixture run.
   refresh restoration, disk cleanup or single-editor enforcement is implemented.
 - T05/T07 (Đức) still implements real Submit/Check Status and terminal events.
   Their contract shapes are available for MSW now; real integration is T17.
-- Huy's open FE T14/T15 PRs must align with v0.2.1. The older array-only status
-  response and entry without roundId/me must not be reintroduced during merges.
-- Status timestamps have documented equal-time and membership limitations (§4.2).
-  Submitted cannot regress, and authoritative refresh/reconnect updates membership;
-  a future BE monotonic revision is a separate coordinated change.
-- Existing Epic 2 Playwright/CDP scenarios that assert a deck-ready screen now
-  need their downstream expectations updated for the automatic voting handoff by
-  the Epic 3 QA/integration tasks. Do not treat an old deck-screen assertion as
-  proof that the new voting API failed.
+- Proposed merge order: T03 (#40), then rebase T15 (#32) onto it, then T14 (#33).
+  This still needs Thy/Huy's agreement; this PR does not modify their branches.
+- `src/api/types.ts` and `src/api/voting-schemas.ts` are the shared DTO/validation
+  definitions. `src/api/voting.ts` re-exports schemas and aliases `getVotingEntry`
+  to `getVoting` so existing consumers can migrate without copying validators.
+- `watchVoting` is the one route-level observer. The Zustand store alone owns
+  roster ordering, absorbing Submitted status and membership. T15's presentational
+  `VoteStatusPanel` should receive `roster` from the store. Do not merge a second
+  `watchVoteStatus` observer or `mergeVoteRosters` implementation alongside it.
+  T14's submitted screen should use the same route observer/store, not its own
+  status fetch/socket lifecycle. Reconcile those overlapping files on their PRs.
+- T10 uses the contract section 6 `LocalVoteDraft` (`schemaVersion`,
+  `choices: Record<string, BallotDecision>`, and scoped participant/round/deck identity). The provisional
+  `ballot-draft.ts` in #33 is not the shared persistence implementation; T10 must
+  replace/align it rather than introduce an additional persisted shape.
+- Recovery applies the timestamped `/voting/status` roster with entry atomically.
+  A newer socket roster cannot be replaced by an older REST snapshot or an
+  untimestamped entry. Equal timestamps still have the BE-documented membership
+  limitation; a monotonic BE revision is a separate coordinated change.
+- Background read failures preserve the active phase (including Confirm and
+  Submitting) and show a non-blocking notice. Initial load failures use Error.
+  Visibility recovery skips a fresh snapshot for 30 seconds; reconnect and actual
+  invalidation still reconcile. T09 controls must visibly disable/show syncing
+  while `recovering` or `reconnecting`, matching the store's mutation guards.
+- `VITE_ENABLE_EPIC3_VOTING` defaults to **false**. The deployed Epic 2 handoff
+  remains `/room/:roomCode/deck`, with its eligible list and TEAM_SEED notice.
+  Direct voting URLs also return to that deck when disabled. Enable the flag only
+  for T03 development or once the interactive flow and backend are ready; remove
+  the temporary gate as part of the reviewed T09/integration handoff. Existing
+  Epic 2 QA scenarios retain the deck screen with the default configuration.
 
 Run `npm test`, `npm run lint`, `npm run build` and `npm run format:check`.
 `npm test` includes the T03 schema/API, state machine, mock privacy/idempotency,

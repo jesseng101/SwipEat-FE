@@ -7,6 +7,7 @@ import {
   BallotConflictError,
   getMyBallot,
   getVoting,
+  getVotingEntry,
   getVotingStatus,
   submitBallot,
 } from './voting';
@@ -21,6 +22,30 @@ const base = `${env.apiUrl}/api/v1/rooms/FIVE00/voting`;
 const token = 'mock-token-FIVE00-1';
 afterEach(() => vi.useRealTimers());
 describe('T03 voting schemas and API', () => {
+  it('normalizes surrounding whitespace and keeps the existing entry API alias', async () => {
+    server.use(http.get(base, () => HttpResponse.json(votingEntry())));
+    expect(getVotingEntry).toBe(getVoting);
+    expect((await getVotingEntry(' five00 ', token)).roundId).toBe(votingEntry().roundId);
+  });
+  it('forwards caller cancellation without AbortSignal.any and removes its listener', async () => {
+    const controller = new AbortController();
+    const remove = vi.spyOn(controller.signal, 'removeEventListener');
+    const any = vi.spyOn(AbortSignal, 'any').mockImplementation(() => {
+      throw new Error('unsupported');
+    });
+    server.use(http.get(base, () => new Promise(() => {})));
+    try {
+      const request = getVoting('FIVE00', token, controller.signal);
+      const assertion = expect(request).rejects.toMatchObject({ name: 'AbortError' });
+      controller.abort();
+      await assertion;
+      expect(any).not.toHaveBeenCalled();
+      expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+    } finally {
+      any.mockRestore();
+      remove.mockRestore();
+    }
+  });
   it.each([1, 12, 20])('accepts a valid immutable %i-place deck', (size) =>
     expect(votingEntrySchema.safeParse(votingEntry(size)).success).toBe(true),
   );

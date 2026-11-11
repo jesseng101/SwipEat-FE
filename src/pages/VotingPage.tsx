@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useRef, useId } from 'react';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
+import { env } from '../config/env';
 import { PlaceCard } from '../components/PlaceCard';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { RoundLeaveControl } from '../components/RoundLeaveControl';
@@ -13,19 +15,29 @@ import { useVotingStore } from '../stores/voting';
 export function VotingPage() {
   const { roomCode } = useParams();
   const parsed = roomCodeSchema.safeParse(roomCode);
-  return parsed.success ? (
-    <VotingConnection key={parsed.data} code={parsed.data} />
-  ) : (
-    <RoomErrorState code="INVALID_ROOM_CODE" />
-  );
+  if (!parsed.success) return <RoomErrorState code="INVALID_ROOM_CODE" />;
+  if (!env.enableEpic3Voting) return <Navigate to={`/room/${parsed.data}/deck`} replace />;
+  return <VotingConnection key={parsed.data} code={parsed.data} />;
 }
 /** Read-only T03 shells. T09/T12/T13 provide the interactive screens. */
 function VotingConnection({ code }: { code: string }) {
   const navigate = useNavigate();
   const transport = useRoomTransport();
-  const state = useVotingStore();
-  const [inheritedScope] = useState(state.scope);
-  const ownsScope = state.scope?.roomCode === code && state.scope !== inheritedScope;
+  const scopeId = useId();
+  const state = useVotingStore(
+    useShallow((s) => ({
+      scope: s.scope,
+      phase: s.phase,
+      entry: s.entry,
+      cursor: s.cursor,
+      termination: s.termination,
+      error: s.error,
+      recovering: s.recovering,
+      reconnecting: s.reconnecting,
+      roster: s.roster,
+    })),
+  );
+  const ownsScope = state.scope?.roomCode === code && state.scope.id === scopeId;
   const observer = useRef<ReturnType<typeof watchVoting> | null>(null);
   useEffect(() => {
     const session = getSession(code);
@@ -34,6 +46,7 @@ function VotingConnection({ code }: { code: string }) {
       return;
     }
     const connection = watchVoting({
+      scopeId,
       roomCode: code,
       session,
       socket: transport?.socketFor(session.participantToken),
@@ -48,7 +61,7 @@ function VotingConnection({ code }: { code: string }) {
       connection.stop();
       observer.current = null;
     };
-  }, [code, navigate, transport]);
+  }, [code, navigate, transport, scopeId]);
   useEffect(() => {
     if (ownsScope && state.phase === 'TERMINATED') transport?.disconnect();
   }, [ownsScope, state.phase, transport]);
@@ -97,6 +110,9 @@ function VotingConnection({ code }: { code: string }) {
       </h1>
       {(state.reconnecting || state.recovering) && (
         <p role="status">{state.reconnecting ? 'Reconnecting…' : 'Syncing your round…'}</p>
+      )}
+      {state.error && (
+        <p role="status">{getVotingErrorMessage(state.error)} Your current vote is preserved.</p>
       )}
       <p className="text-sm text-muted">
         {state.phase === 'SUBMITTED'

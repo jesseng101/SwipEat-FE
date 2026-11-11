@@ -19,6 +19,7 @@ export type VotingPhase =
   | 'TERMINATED'
   | 'READ_ONLY';
 export interface VotingScope {
+  id?: string;
   roomCode: string;
   participantId: string;
 }
@@ -39,7 +40,7 @@ interface VotingState {
   reconnecting: boolean;
   readOnly: boolean;
   activate: (scope: VotingScope) => void;
-  recover: (scope: VotingScope, entry: VotingEntryDto) => void;
+  recover: (scope: VotingScope, entry: VotingEntryDto, status?: VotingStatusDto) => void;
   status: (scope: VotingScope, snapshot: VotingStatusDto) => void;
   accept: (scope: VotingScope, ballot?: AcceptedBallotDto) => void;
   terminate: (scope: VotingScope, reason: string) => void;
@@ -91,12 +92,13 @@ export function createVotingStore() {
     ...empty,
     activate: (scope) => set({ ...empty, scope }),
     reset: () => set(empty),
-    recover: (scope, incoming) => {
+    recover: (scope, incoming, snapshot) => {
       const current = get();
       if (
         current.scope !== scope ||
         current.phase === 'TERMINATED' ||
-        incoming.me.participantId !== scope.participantId
+        incoming.me.participantId !== scope.participantId ||
+        (snapshot && snapshot.roundId !== incoming.roundId)
       )
         return;
       const entry = structuredClone(incoming);
@@ -109,13 +111,31 @@ export function createVotingStore() {
         return;
       }
       const locked = entry.myStatus === 'SUBMITTED' || (sameDeck && current.phase === 'SUBMITTED');
-      const roster = sameDeck ? mergeRoster(current.roster, entry.roster) : entry.roster;
+      // Entry has no timestamp. Once ordered status is known, an entry alone must
+      // never replace membership. Apply recovery's status and entry atomically so
+      // a socket event received during the REST reads remains authoritative.
+      const stale =
+        sameDeck &&
+        current.updatedAt !== null &&
+        (!snapshot || Date.parse(snapshot.updatedAt) < Date.parse(current.updatedAt));
+      let roster = stale
+        ? current.roster
+        : sameDeck
+          ? mergeRoster(current.roster, snapshot?.roster ?? entry.roster)
+          : (snapshot?.roster ?? entry.roster);
       const mine = roster.find((p) => p.participantId === scope.participantId);
       const submitted = locked || mine?.status === 'SUBMITTED';
+      if (submitted)
+        roster = roster.map((p) =>
+          p.participantId === scope.participantId ? { ...p, status: 'SUBMITTED' as const } : p,
+        );
       set({
-        entry: { ...entry, myStatus: submitted ? 'SUBMITTED' : 'PENDING' },
+        entry: { ...entry, roster, myStatus: submitted ? 'SUBMITTED' : 'PENDING' },
         roster,
-        ...(sameDeck ? {} : { ...privateEmpty, updatedAt: null }),
+        ...(sameDeck ? {} : privateEmpty),
+        updatedAt: stale
+          ? current.updatedAt
+          : (snapshot?.updatedAt ?? (sameDeck ? current.updatedAt : null)),
         ...(submitted
           ? { ...privateEmpty, acceptedBallot: sameDeck ? current.acceptedBallot : null }
           : {}),
@@ -195,7 +215,9 @@ export function createVotingStore() {
     },
     fail: (scope, error) => {
       if (get().scope !== scope || ['TERMINATED', 'SUBMITTED'].includes(get().phase)) return;
-      set({ error, phase: 'ERROR' });
+      // Failed background reads must not replace an active vote or an in-flight
+      // submission. Only the initial load uses the blocking error screen.
+      set({ error, ...(get().entry ? {} : { phase: 'ERROR' as const }) });
     },
     setConnection: (scope, reconnecting, recovering) => {
       if (get().scope === scope && get().phase !== 'TERMINATED') set({ reconnecting, recovering });

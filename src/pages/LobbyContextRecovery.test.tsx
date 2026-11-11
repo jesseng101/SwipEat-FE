@@ -1,3 +1,8 @@
+import type * as Environment from '../config/env';
+vi.mock('../config/env', async (original) => {
+  const actual = await original<typeof Environment>();
+  return { env: { ...actual.env, enableEpic3Voting: true } };
+});
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -295,7 +300,7 @@ describe('T15 integrated Lobby and round recovery on PR21/PR22', () => {
         await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
       else await recovered();
       expect(router.state.location.pathname).toBe(
-        phase === 'DECK_READY' ? `/rooms/${code}/vote` : `/room/${code}/status`,
+        phase === 'DECK_READY' ? `/room/${code}/vote` : `/room/${code}/status`,
       );
       if (phase === 'DECK_READY') expect(useVotingStore.getState().entry?.roundId).toBeTruthy();
       else expect(useContextStore.getState().state?.round?.roundNo).toBe(1);

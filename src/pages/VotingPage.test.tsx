@@ -1,3 +1,8 @@
+import type * as Environment from '../config/env';
+vi.mock('../config/env', async (original) => {
+  const actual = await original<typeof Environment>();
+  return { env: { ...actual.env, enableEpic3Voting: true } };
+});
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,7 +10,7 @@ import type * as VotingRealtime from '../lib/voting-realtime';
 import type * as ContextRealtime from '../lib/context-realtime';
 import { routes } from '../routes';
 import { saveSession } from '../lib/session';
-import { startContext, submitCriteria, generateDeck } from '../api/context';
+import { startContext, submitCriteria, generateDeck, getContextState } from '../api/context';
 import { getVoting, submitBallot } from '../api/voting';
 import { mockContextStore } from '../mocks/context-store';
 import { mockRoomStore } from '../mocks/room-store';
@@ -13,7 +18,7 @@ import { mockVotingStore } from '../mocks/voting-store';
 import { criteriaInput } from '../test/context-fixtures';
 import { ballotBody } from '../test/voting-fixtures';
 import { useVotingStore } from '../stores/voting';
-import { http } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { env } from '../config/env';
 import { votingEntry } from '../test/voting-fixtures';
@@ -51,12 +56,50 @@ async function ready() {
   );
   await generateDeck(code, token, { proceedWithSubmittedOnly: true });
 }
-function open(path = `/rooms/${code}/vote`) {
+function open(path = `/room/${code}/vote`) {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   const view = render(<RouterProvider router={router} />);
   return { ...view, router };
 }
 describe('T03 vote route shells and Epic 2 handoff', () => {
+  it('keeps the deployed deck, demo notice and eligible list when the feature is disabled', async () => {
+    await ready();
+    env.enableEpic3Voting = false;
+    const state = await getContextState(code, token);
+    state.deck!.places[0]!.metadataSource = 'TEAM_SEED';
+    const reads = vi.fn();
+    server.use(
+      http.get(`${env.apiUrl}/api/v1/rooms/${code}/context/state`, () => HttpResponse.json(state)),
+      http.get(`${env.apiUrl}/api/v1/rooms/${code}/voting`, () => {
+        reads();
+        return HttpResponse.error();
+      }),
+    );
+    try {
+      const { router } = open();
+      await screen.findByRole('heading', { name: 'Master Deck is ready' });
+      expect(router.state.location.pathname).toBe(`/room/${code}/deck`);
+      expect(
+        screen.getByRole('list', { name: 'Eligible places in deck order' }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('complementary', { name: 'Demo data notice' })).toBeInTheDocument();
+      expect(reads).not.toHaveBeenCalled();
+    } finally {
+      env.enableEpic3Voting = true;
+    }
+  });
+  it('shows a non-blocking background error while preserving the active screen', async () => {
+    await ready();
+    open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    act(() => useVotingStore.getState().fail(useVotingStore.getState().scope!, 'NETWORK_ERROR'));
+    expect(screen.getByRole('heading', { name: 'Evaluate places' })).toBeInTheDocument();
+    expect(screen.getByText(/Your current vote is preserved/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Unable to load voting' }),
+    ).not.toBeInTheDocument();
+  });
   it('does not render an inherited same-room snapshot while the new observer recovers', async () => {
     await ready();
     const inherited = { roomCode: code, participantId: votingEntry().me.participantId };
@@ -88,7 +131,7 @@ describe('T03 vote route shells and Epic 2 handoff', () => {
     await ready();
     const { router } = open(`/room/${code}/deck`);
     await screen.findByRole('heading', { name: 'Evaluate places' });
-    expect(router.state.location.pathname).toBe(`/rooms/${code}/vote`);
+    expect(router.state.location.pathname).toBe(`/room/${code}/vote`);
     expect(screen.getByText('Card 1 of 20')).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Voting status' })).toBeInTheDocument();
   });
@@ -118,7 +161,7 @@ describe('T03 vote route shells and Epic 2 handoff', () => {
     expect(useVotingStore.getState().choices).toEqual({});
   });
   it('rejects malformed codes before connecting and clears scoped data on unmount', async () => {
-    const view = open('/rooms/BAD/vote');
+    const view = open('/room/BAD/vote');
     await screen.findByRole('heading', { name: 'Invalid room code' });
     view.unmount();
     await ready();

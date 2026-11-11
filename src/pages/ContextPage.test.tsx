@@ -1,3 +1,8 @@
+import type * as Environment from '../config/env';
+vi.mock('../config/env', async (original) => {
+  const actual = await original<typeof Environment>();
+  return { env: { ...actual.env, enableEpic3Voting: true } };
+});
 import { act, render, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
@@ -82,7 +87,7 @@ describe('Epic 2 recovery route shells', () => {
     await generateDeck(code, token, { proceedWithSubmittedOnly: true });
     const router = renderAt('/room/FIVE00/status');
     expect(await screen.findByRole('heading', { name: 'Evaluate places' })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/rooms/FIVE00/vote');
+    expect(router.state.location.pathname).toBe('/room/FIVE00/vote');
   });
   it('shows a terminal message without automatically redirecting Home', async () => {
     await member();

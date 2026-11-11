@@ -10,6 +10,44 @@ beforeEach(() => {
   store.getState().recover(scope, votingEntry());
 });
 describe('T03 private voting state', () => {
+  it.each(['SWIPE', 'CONFIRM', 'SUBMITTING'] as const)(
+    'keeps %s and local choices on a background read failure',
+    (phase) => {
+      store.getState().choose('place-1', 'LIKE');
+      if (phase !== 'SWIPE') {
+        for (const p of votingEntry().places.slice(1)) store.getState().choose(p.placeId, 'PASS');
+        store.getState().confirm();
+        if (phase === 'SUBMITTING') store.getState().submitting();
+      }
+      const choices = store.getState().choices;
+      store.getState().fail(scope, 'NETWORK_ERROR');
+      expect(store.getState()).toMatchObject({ phase, error: 'NETWORK_ERROR', choices });
+      store.getState().recover(scope, votingEntry(), votingStatus());
+      expect(store.getState()).toMatchObject({ phase, error: null, choices });
+    },
+  );
+  it('uses blocking Error only before an entry is available', () => {
+    store.getState().activate(scope);
+    store.getState().fail(scope, 'NETWORK_ERROR');
+    expect(store.getState().phase).toBe('ERROR');
+  });
+  it('does not resurrect a departed member from stale status or untimestamped entry', () => {
+    const entry = votingEntry();
+    entry.roster.push({
+      ...entry.roster[0]!,
+      participantId: '00000000-0000-4000-8000-000000000102',
+      displayName: 'Departed',
+    });
+    store.getState().recover(scope, entry, votingStatus(entry));
+    const newer = { ...votingStatus(), updatedAt: '2026-11-11T00:01:00.000Z' };
+    store.getState().status(scope, newer);
+    store.getState().recover(scope, entry, votingStatus(entry));
+    expect(store.getState().roster).toEqual(newer.roster);
+    expect(store.getState().updatedAt).toBe(newer.updatedAt);
+    store.getState().recover(scope, entry);
+    expect(store.getState().roster).toEqual(newer.roster);
+    expect(store.getState().entry?.roster).toEqual(newer.roster);
+  });
   it('honors a read-only owner decision made before initial recovery', () => {
     store.getState().activate(scope);
     store.getState().setReadOnly(true);
@@ -93,6 +131,17 @@ describe('T03 private voting state', () => {
     store.getState().choose('place-1', 'PASS');
     expect(store.getState().phase).toBe('SUBMITTED');
     expect(store.getState().choices).toEqual({});
+  });
+  it('keeps own roster Submitted when entry confirms acceptance before the status read', () => {
+    const entry = votingEntry();
+    entry.myStatus = 'SUBMITTED';
+    entry.roster[0]!.status = 'SUBMITTED';
+    store.getState().recover(scope, entry, votingStatus());
+    expect(store.getState().phase).toBe('SUBMITTED');
+    expect(store.getState().entry?.myStatus).toBe('SUBMITTED');
+    expect(store.getState().roster[0]!.status).toBe('SUBMITTED');
+    store.getState().status(scope, votingStatus());
+    expect(store.getState().roster[0]!.status).toBe('SUBMITTED');
   });
   it('handles equal timestamps without regressing Submitted and discards old/wrong-round events', () => {
     const first = votingStatus();

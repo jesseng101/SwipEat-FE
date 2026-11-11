@@ -9,6 +9,7 @@ import type { LobbySocket } from './socket';
 import { votingErrorState } from './voting-errors';
 
 interface Options {
+  scopeId?: string;
   roomCode: string;
   session: StoredSession;
   store?: VotingStore;
@@ -19,6 +20,7 @@ interface Options {
 }
 /** One scoped observer; events are hints, REST verifies entry/eligibility on recovery. */
 export function watchVoting({
+  scopeId,
   roomCode,
   session,
   store = useVotingStore,
@@ -27,13 +29,14 @@ export function watchVoting({
   onWaiting,
   onSessionEnded,
 }: Options) {
-  const scope = { roomCode, participantId: session.participantId };
+  const scope = { id: scopeId, roomCode, participantId: session.participantId };
   store.getState().activate(scope);
   let stopped = false,
     revision = 0,
     controller: AbortController | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let expiresAt: number | undefined;
+  let lastSyncedAt: number | undefined;
   const own = () => !stopped && store.getState().scope === scope;
   function valid() {
     if (!own()) return false;
@@ -96,8 +99,8 @@ export function watchVoting({
       expiresAt = Date.parse(lobby.room.expiresAt);
       deadline();
       if (store.getState().phase === 'TERMINATED') return;
-      store.getState().recover(scope, entry);
-      store.getState().status(scope, status);
+      store.getState().recover(scope, entry, status);
+      lastSyncedAt = Date.now();
     } catch (error) {
       if (valid() && stamp === revision && (!request.signal.aborted || timedOut))
         report(
@@ -198,7 +201,13 @@ export function watchVoting({
   function visible() {
     if (document.visibilityState === 'visible') {
       deadline();
-      void refresh();
+      if (
+        !controller &&
+        (store.getState().reconnecting ||
+          lastSyncedAt === undefined ||
+          Date.now() - lastSyncedAt >= 30_000)
+      )
+        void refresh();
     }
   }
   function hostChanged() {

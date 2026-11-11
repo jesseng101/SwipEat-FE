@@ -10,26 +10,34 @@ import {
 import type { AcceptedBallotDto, SubmitBallotBody } from './types';
 import { roomCodeSchema } from '../lib/validation';
 
+// Compatibility entry points for T14/T15; validation has one implementation.
+export * from './voting-schemas';
+
 export class BallotConflictError extends ApiError {
   constructor(readonly acceptedBallot: AcceptedBallotDto | null) {
     super('ALREADY_SUBMITTED_CONFLICT', 'Your accepted vote cannot be replaced.', 409);
   }
 }
 function path(code: string) {
+  // The shared schema trims and uppercases before validating.
   const parsed = roomCodeSchema.safeParse(code);
   if (!parsed.success) throw new ApiError('INVALID_ROOM_CODE', 'Invalid room code.', 400);
   return `/rooms/${encodeURIComponent(parsed.data)}/voting`;
 }
 async function request<T>(url: string, options: ApiRequestOptions<T>) {
   const timeout = new AbortController();
-  const signal = options.signal
-    ? AbortSignal.any([options.signal, timeout.signal])
-    : timeout.signal;
-  const timer = setTimeout(() => timeout.abort(), 10_000);
+  const abort = () => timeout.abort();
+  if (options.signal?.aborted) abort();
+  else options.signal?.addEventListener('abort', abort, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    timeout.abort();
+  }, 10_000);
   try {
-    return await apiRequest(url, { ...options, signal });
+    return await apiRequest(url, { ...options, signal: timeout.signal });
   } catch (error) {
-    if (timeout.signal.aborted && !options.signal?.aborted)
+    if (timedOut && !options.signal?.aborted)
       throw new ApiError(
         options.method === 'POST' ? 'SUBMISSION_UNCONFIRMED' : 'NETWORK_ERROR',
         'The request was not confirmed.',
@@ -38,10 +46,12 @@ async function request<T>(url: string, options: ApiRequestOptions<T>) {
     throw error;
   } finally {
     clearTimeout(timer);
+    options.signal?.removeEventListener('abort', abort);
   }
 }
 export const getVoting = async (code: string, token: string, signal?: AbortSignal) =>
   request(path(code), { token, signal, schema: votingEntrySchema });
+export const getVotingEntry = getVoting;
 export const getVotingStatus = async (code: string, token: string, signal?: AbortSignal) =>
   request(`${path(code)}/status`, { token, signal, schema: votingStatusSchema });
 export const getMyBallot = async (code: string, token: string, signal?: AbortSignal) =>
