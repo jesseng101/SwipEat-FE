@@ -19,6 +19,15 @@ export interface WatchVoteStatusOptions {
 }
 
 /**
+ * Mutable state tracked by vote status subscription and shared acceptance logic.
+ */
+export interface VoteStatusState {
+  currentRoundId: string | null;
+  latestUpdatedAt: string | null;
+  currentRoster: ParticipantVoteStatusDto[] | null;
+}
+
+/**
  * Merges current and incoming rosters with monotonic absorbing SUBMITTED status (contract §4.2):
  * Once a participant is observed as SUBMITTED in this round, they remain SUBMITTED.
  * A delayed or equal-timestamp payload carrying PENDING can never revert an accepted vote.
@@ -39,6 +48,44 @@ export function mergeVoteRosters(
 }
 
 /**
+ * Shared acceptance logic for incoming socket event or REST reconciliation response:
+ * 1. Discard if different roundId (or adopt roundId if null).
+ * 2. Discard if strictly older updatedAt timestamp (guaranteed valid ISO datetime by schema).
+ * 3. Merge status monotonically so SUBMITTED never regresses to PENDING.
+ * Updates state and returns merged roster if accepted, or null if rejected.
+ */
+export function acceptVoteStatus(
+  state: VoteStatusState,
+  incoming: VotingStatusDto,
+): ParticipantVoteStatusDto[] | null {
+  // 1. Discard payloads for a different roundId
+  if (state.currentRoundId === null) {
+    state.currentRoundId = incoming.roundId;
+  } else if (incoming.roundId !== state.currentRoundId) {
+    return null;
+  }
+
+  // 2. Discard strictly older updatedAt
+  const incomingTime = new Date(incoming.updatedAt).getTime();
+  if (state.latestUpdatedAt !== null) {
+    const latestTime = new Date(state.latestUpdatedAt).getTime();
+    if (incomingTime < latestTime) {
+      return null;
+    }
+  }
+
+  // 3. For equal or newer timestamps: merge roster status monotonically
+  const merged = mergeVoteRosters(state.currentRoster, incoming.roster);
+  state.currentRoster = merged;
+
+  if (state.latestUpdatedAt === null || incomingTime > new Date(state.latestUpdatedAt).getTime()) {
+    state.latestUpdatedAt = incoming.updatedAt;
+  }
+
+  return merged;
+}
+
+/**
  * T15: Subscribes to real-time vote:status-changed socket events and performs
  * full roster reconciliation on reconnect/refresh with timestamp ordering,
  * roundId filtering, and monotonic absorbing status guards (BR-19, FR-27, VE-18, Contract §4.2, §5.1).
@@ -54,58 +101,43 @@ export function watchVoteStatus({
   skipInitialConnect = true,
   initial,
 }: WatchVoteStatusOptions): () => void {
-  let currentRoundId: string | null = roundId ?? null;
-  let latestUpdatedAt: string | null = null;
-  let currentRoster: ParticipantVoteStatusDto[] | null = null;
+  const state: VoteStatusState = {
+    currentRoundId: roundId ?? null,
+    latestUpdatedAt: null,
+    currentRoster: null,
+  };
 
   if (initial) {
     const parsedInitial = votingStatusSchema.safeParse(initial);
     if (parsedInitial.success) {
-      currentRoundId = roundId ?? parsedInitial.data.roundId;
-      latestUpdatedAt = parsedInitial.data.updatedAt;
-      currentRoster = [...parsedInitial.data.roster];
+      state.currentRoundId = roundId ?? parsedInitial.data.roundId;
+      state.latestUpdatedAt = parsedInitial.data.updatedAt;
+      state.currentRoster = [...parsedInitial.data.roster];
     } else {
-      currentRoundId = roundId ?? initial.roundId ?? null;
+      // Review finding 2: If initial fails validation, do not use any field from it.
+      // Report validation failure via onError without starting from initial.roundId.
+      onError?.(parsedInitial.error);
     }
   }
 
+  let isStopped = false;
+  let reconcileAbortController: AbortController | null = null;
   let hasConnectedOnce = Boolean(socket.connected);
   let isReconnecting = false;
 
   const handleVoteStatusChanged = (payload: VotingStatusDto) => {
+    if (isStopped) return;
+
     // Validate socket payload with schema (requires roundId, roster, updatedAt as ISO datetime)
     const parsed = votingStatusSchema.safeParse(payload);
     if (!parsed.success) {
       return;
     }
 
-    const incoming = parsed.data;
-
-    // 1. Discard payloads for a different roundId
-    if (currentRoundId === null) {
-      currentRoundId = incoming.roundId;
-    } else if (incoming.roundId !== currentRoundId) {
-      return;
+    const merged = acceptVoteStatus(state, parsed.data);
+    if (merged && !isStopped) {
+      onRoster(merged);
     }
-
-    // 2. Discard strictly older updatedAt
-    const incomingTime = new Date(incoming.updatedAt).getTime();
-    if (latestUpdatedAt !== null) {
-      const latestTime = new Date(latestUpdatedAt).getTime();
-      if (!isNaN(incomingTime) && !isNaN(latestTime) && incomingTime < latestTime) {
-        return;
-      }
-    }
-
-    // 3. For equal or newer timestamps: merge roster status monotonically
-    const merged = mergeVoteRosters(currentRoster, incoming.roster);
-    currentRoster = merged;
-
-    if (latestUpdatedAt === null || incomingTime > new Date(latestUpdatedAt).getTime()) {
-      latestUpdatedAt = incoming.updatedAt;
-    }
-
-    onRoster(merged);
   };
 
   const handleDisconnect = () => {
@@ -113,7 +145,7 @@ export function watchVoteStatus({
   };
 
   const handleConnect = async () => {
-    if (!reconcileOnConnect) return;
+    if (isStopped || !reconcileOnConnect) return;
 
     if (skipInitialConnect && !hasConnectedOnce && !isReconnecting) {
       hasConnectedOnce = true;
@@ -122,42 +154,39 @@ export function watchVoteStatus({
     hasConnectedOnce = true;
     isReconnecting = false;
 
+    // Supersede any pending reconcile request
+    if (reconcileAbortController) {
+      reconcileAbortController.abort();
+      reconcileAbortController = null;
+    }
+
+    const controller = new AbortController();
+    reconcileAbortController = controller;
+
     try {
-      const statusResponse = await getVotingStatus(roomCode, token);
+      const statusResponse = await getVotingStatus(roomCode, token, controller.signal);
+      if (isStopped || controller.signal.aborted) {
+        return;
+      }
+
       const parsed = votingStatusSchema.safeParse(statusResponse);
       if (!parsed.success) {
         return;
       }
 
-      const incoming = parsed.data;
-
-      // 1. Discard if different roundId
-      if (currentRoundId === null) {
-        currentRoundId = incoming.roundId;
-      } else if (incoming.roundId !== currentRoundId) {
+      const merged = acceptVoteStatus(state, parsed.data);
+      if (merged && !isStopped && !controller.signal.aborted) {
+        onRoster(merged);
+      }
+    } catch (err) {
+      if (isStopped || controller.signal.aborted) {
         return;
       }
-
-      // 2. Discard strictly older updatedAt
-      const respTime = new Date(incoming.updatedAt).getTime();
-      if (latestUpdatedAt !== null) {
-        const latestTime = new Date(latestUpdatedAt).getTime();
-        if (!isNaN(respTime) && !isNaN(latestTime) && respTime < latestTime) {
-          return;
-        }
-      }
-
-      // 3. Merge status monotonically so SUBMITTED never regresses to PENDING
-      const merged = mergeVoteRosters(currentRoster, incoming.roster);
-      currentRoster = merged;
-
-      if (latestUpdatedAt === null || respTime > new Date(latestUpdatedAt).getTime()) {
-        latestUpdatedAt = incoming.updatedAt;
-      }
-
-      onRoster(merged);
-    } catch (err) {
       onError?.(err);
+    } finally {
+      if (reconcileAbortController === controller) {
+        reconcileAbortController = null;
+      }
     }
   };
 
@@ -166,6 +195,11 @@ export function watchVoteStatus({
   socket.on('connect', handleConnect);
 
   return () => {
+    isStopped = true;
+    if (reconcileAbortController) {
+      reconcileAbortController.abort();
+      reconcileAbortController = null;
+    }
     socket.off('vote:status-changed', handleVoteStatusChanged);
     socket.off('disconnect', handleDisconnect);
     socket.off('connect', handleConnect);

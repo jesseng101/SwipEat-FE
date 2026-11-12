@@ -421,6 +421,43 @@ describe('PlaceCard component', () => {
       expect(trigger).toHaveFocus();
     });
 
+    it('does not close when clicking dialog padding or content, but closes when clicking actual backdrop', () => {
+      render(<PlaceCard place={samplePlace} currentIndex={0} totalCards={1} />);
+
+      const trigger = screen.getByTestId('view-details-button');
+      fireEvent.click(trigger);
+
+      const modal = screen.getByTestId('place-details-modal');
+      const content = screen.getByTestId('place-details-content');
+      expect(modal).toBeInTheDocument();
+
+      // Mock bounding rect for the modal dialog: (100, 100) to (500, 600)
+      vi.spyOn(modal, 'getBoundingClientRect').mockReturnValue({
+        left: 100,
+        top: 100,
+        right: 500,
+        bottom: 600,
+        width: 400,
+        height: 500,
+        x: 100,
+        y: 100,
+        toJSON: () => {},
+      });
+
+      // 1. Click on the content container / padding area: must not close
+      fireEvent.click(content);
+      expect(screen.getByTestId('place-details-modal')).toBeInTheDocument();
+
+      // 2. Click on dialog element at coordinates inside dialog bounds (padding): must not close
+      fireEvent.click(modal, { clientX: 120, clientY: 120 });
+      expect(screen.getByTestId('place-details-modal')).toBeInTheDocument();
+
+      // 3. Click on dialog element at coordinates outside dialog bounds (true backdrop): closes
+      fireEvent.click(modal, { clientX: 50, clientY: 50 });
+      expect(screen.queryByTestId('place-details-modal')).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus();
+    });
+
     // Acceptance criterion 1 regression test:
     // "render card -> image load -> wait >3s -> open dialog"
     it('shows real image and not placeholder when opened more than 3 seconds after image loaded', () => {

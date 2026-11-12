@@ -70,14 +70,18 @@ describe('VoteStatusPanel (WF-06 Group Vote Status)', () => {
       expect(screen.getByText('Thao Vy')).toBeInTheDocument();
       expect(screen.getByText('Bao Tran')).toBeInTheDocument();
 
-      // Check text + icon (not colour alone)
+      // Check text + icon (not colour alone) and documented warn/ok tokens
       const statusP1 = screen.getByTestId('status-p-1');
       expect(statusP1).toHaveTextContent('✓');
       expect(statusP1).toHaveTextContent('Submitted');
+      expect(statusP1).toHaveClass('text-ok-600', 'bg-ok-600/10', 'border-ok-600/30');
+      expect(statusP1.className).not.toContain('green-50');
 
       const statusP2 = screen.getByTestId('status-p-2');
       expect(statusP2).toHaveTextContent('⏳');
       expect(statusP2).toHaveTextContent('Pending');
+      expect(statusP2).toHaveClass('text-warn-700', 'bg-warn-50', 'border-warn-700/30');
+      expect(statusP2.className).not.toContain('amber-');
     });
 
     it('enforces privacy: does not reveal swipe progress, counts of likes, or Super Like', () => {

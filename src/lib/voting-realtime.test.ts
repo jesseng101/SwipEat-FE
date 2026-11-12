@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as votingApi from '../api/voting';
 import type { ParticipantVoteStatusDto, VotingStatusDto } from '../api/types';
 import type { LobbySocket } from './socket';
-import { watchVoteStatus } from './voting-realtime';
+import { acceptVoteStatus, watchVoteStatus } from './voting-realtime';
 
 describe('watchVoteStatus', () => {
   afterEach(() => {
@@ -156,7 +156,11 @@ describe('watchVoteStatus', () => {
     listeners['disconnect']?.[0]?.();
     await listeners['connect']?.[0]?.();
 
-    expect(votingApi.getVotingStatus).toHaveBeenCalledWith('AB12CD', 'mock-token');
+    expect(votingApi.getVotingStatus).toHaveBeenCalledWith(
+      'AB12CD',
+      'mock-token',
+      expect.any(AbortSignal),
+    );
     expect(onRoster).toHaveBeenCalledWith(serverRoster);
   });
 
@@ -820,6 +824,301 @@ describe('watchVoteStatus', () => {
 
       // Stale response older than initial baseline MUST NOT overwrite the roster
       expect(onRoster).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cleanup and reconnect safety (Review Finding 1 & 2)', () => {
+    it('aborts in-flight reconcile fetch on cleanup and suppresses onRoster callback', async () => {
+      const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+      const mockSocket = {
+        connected: false,
+        on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+          listeners[event] = listeners[event] || [];
+          listeners[event].push(fn);
+        }),
+        off: vi.fn(),
+      } as unknown as LobbySocket;
+
+      let capturedSignal: AbortSignal | undefined;
+      let resolveFetch!: (value: VotingStatusDto) => void;
+      const slowFetch = new Promise<VotingStatusDto>((resolve) => {
+        resolveFetch = resolve;
+      });
+
+      vi.spyOn(votingApi, 'getVotingStatus').mockImplementation((_code, _token, signal) => {
+        capturedSignal = signal;
+        return slowFetch;
+      });
+
+      const onRoster = vi.fn();
+      const onError = vi.fn();
+      const cleanup = watchVoteStatus({
+        socket: mockSocket,
+        roomCode: 'AB12CD',
+        token: 'mock-token',
+        onRoster,
+        onError,
+      });
+
+      // Trigger reconnect to start in-flight fetch
+      listeners['disconnect']?.[0]?.();
+      const connectPromise = listeners['connect']?.[0]?.();
+
+      expect(capturedSignal).toBeDefined();
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // Call cleanup while fetch is still in flight
+      cleanup();
+      expect(capturedSignal?.aborted).toBe(true);
+
+      // Now resolve the in-flight fetch
+      resolveFetch({
+        roundId: 'round-1',
+        roster: [{ participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' }],
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      });
+      await connectPromise;
+
+      // Callbacks must be completely suppressed
+      expect(onRoster).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('suppresses onError callback when in-flight reconcile fails after cleanup', async () => {
+      const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+      const mockSocket = {
+        connected: false,
+        on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+          listeners[event] = listeners[event] || [];
+          listeners[event].push(fn);
+        }),
+        off: vi.fn(),
+      } as unknown as LobbySocket;
+
+      let rejectFetch!: (reason: unknown) => void;
+      const slowFetch = new Promise<VotingStatusDto>((_, reject) => {
+        rejectFetch = reject;
+      });
+
+      vi.spyOn(votingApi, 'getVotingStatus').mockImplementation(() => slowFetch);
+
+      const onRoster = vi.fn();
+      const onError = vi.fn();
+      const cleanup = watchVoteStatus({
+        socket: mockSocket,
+        roomCode: 'AB12CD',
+        token: 'mock-token',
+        onRoster,
+        onError,
+      });
+
+      listeners['disconnect']?.[0]?.();
+      const connectPromise = listeners['connect']?.[0]?.();
+
+      cleanup();
+
+      rejectFetch(new Error('Network error after cleanup'));
+      await connectPromise;
+
+      expect(onError).not.toHaveBeenCalled();
+      expect(onRoster).not.toHaveBeenCalled();
+    });
+
+    it('supersedes previous in-flight reconcile on rapid reconnect and aborts previous request', async () => {
+      const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+      const mockSocket = {
+        connected: false,
+        on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+          listeners[event] = listeners[event] || [];
+          listeners[event].push(fn);
+        }),
+        off: vi.fn(),
+      } as unknown as LobbySocket;
+
+      const signals: AbortSignal[] = [];
+      let resolveFirst!: (value: VotingStatusDto) => void;
+      let resolveSecond!: (value: VotingStatusDto) => void;
+
+      const firstFetch = new Promise<VotingStatusDto>((resolve) => {
+        resolveFirst = resolve;
+      });
+      const secondFetch = new Promise<VotingStatusDto>((resolve) => {
+        resolveSecond = resolve;
+      });
+
+      let callCount = 0;
+      vi.spyOn(votingApi, 'getVotingStatus').mockImplementation((_code, _token, signal) => {
+        if (signal) signals.push(signal);
+        callCount++;
+        return callCount === 1 ? firstFetch : secondFetch;
+      });
+
+      const onRoster = vi.fn();
+      watchVoteStatus({
+        socket: mockSocket,
+        roomCode: 'AB12CD',
+        token: 'mock-token',
+        onRoster,
+      });
+
+      // First reconnect attempt
+      listeners['disconnect']?.[0]?.();
+      const firstConnectPromise = listeners['connect']?.[0]?.();
+
+      expect(signals.length).toBe(1);
+      expect(signals[0]?.aborted).toBe(false);
+
+      // Rapid second reconnect arrives before first finishes
+      listeners['disconnect']?.[0]?.();
+      const secondConnectPromise = listeners['connect']?.[0]?.();
+
+      expect(signals.length).toBe(2);
+      expect(signals[0]?.aborted).toBe(true);
+      expect(signals[1]?.aborted).toBe(false);
+
+      // First fetch resolves with stale data
+      resolveFirst({
+        roundId: 'round-1',
+        roster: [{ participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' }],
+        updatedAt: '2026-11-10T14:20:00.000Z',
+      });
+      await firstConnectPromise;
+
+      // Roster was not called for the aborted first fetch
+      expect(onRoster).not.toHaveBeenCalled();
+
+      // Second fetch resolves with authoritative data
+      const authoritativeRoster: ParticipantVoteStatusDto[] = [
+        { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+      ];
+      resolveSecond({
+        roundId: 'round-1',
+        roster: authoritativeRoster,
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      });
+      await secondConnectPromise;
+
+      expect(onRoster).toHaveBeenCalledTimes(1);
+      expect(onRoster).toHaveBeenCalledWith(authoritativeRoster);
+    });
+
+    it('reports validation failure via onError and does not adopt initial.roundId when initial baseline is invalid', () => {
+      const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+      const mockSocket = {
+        connected: true,
+        on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+          listeners[event] = listeners[event] || [];
+          listeners[event].push(fn);
+        }),
+        off: vi.fn(),
+      } as unknown as LobbySocket;
+
+      const invalidInitial = {
+        roundId: 'corrupted-round-baseline',
+        roster: [{ participantId: 'p-1', displayName: 'Host' }], // missing status & isHost
+        updatedAt: 'invalid-date',
+      } as unknown as VotingStatusDto;
+
+      const onRoster = vi.fn();
+      const onError = vi.fn();
+      watchVoteStatus({
+        socket: mockSocket,
+        roomCode: 'AB12CD',
+        token: 'mock-token',
+        initial: invalidInitial,
+        onRoster,
+        onError,
+      });
+
+      // Validation error reported via onError
+      expect(onError).toHaveBeenCalledWith(expect.any(Error));
+
+      // Subsequent valid socket event for round-1 is NOT filtered out by corrupted-round-baseline
+      const validPayload: VotingStatusDto = {
+        roundId: 'round-1',
+        roster: [{ participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' }],
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      };
+
+      listeners['vote:status-changed']?.forEach((cb) => cb(validPayload));
+      expect(onRoster).toHaveBeenCalledWith(validPayload.roster);
+    });
+  });
+
+  describe('acceptVoteStatus helper (Review Finding 3)', () => {
+    it('adopts roundId when state.currentRoundId is null and accepts payload', () => {
+      const state = { currentRoundId: null, latestUpdatedAt: null, currentRoster: null };
+      const incoming: VotingStatusDto = {
+        roundId: 'round-42',
+        roster: [{ participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' }],
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      };
+
+      const result = acceptVoteStatus(state, incoming);
+      expect(result).toEqual(incoming.roster);
+      expect(state.currentRoundId).toBe('round-42');
+      expect(state.latestUpdatedAt).toBe('2026-11-10T14:30:00.000Z');
+    });
+
+    it('discards payload when roundId does not match state.currentRoundId', () => {
+      const state = {
+        currentRoundId: 'round-active',
+        latestUpdatedAt: '2026-11-10T14:30:00.000Z',
+        currentRoster: [],
+      };
+      const incoming: VotingStatusDto = {
+        roundId: 'round-other',
+        roster: [{ participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' }],
+        updatedAt: '2026-11-10T14:31:00.000Z',
+      };
+
+      const result = acceptVoteStatus(state, incoming);
+      expect(result).toBeNull();
+      expect(state.currentRoundId).toBe('round-active');
+    });
+
+    it('discards payload with older updatedAt timestamp', () => {
+      const state = {
+        currentRoundId: 'round-1',
+        latestUpdatedAt: '2026-11-10T14:30:00.000Z',
+        currentRoster: [
+          { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+        ],
+      };
+      const incoming: VotingStatusDto = {
+        roundId: 'round-1',
+        roster: [{ participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' }],
+        updatedAt: '2026-11-10T14:29:59.000Z',
+      };
+
+      const result = acceptVoteStatus(state, incoming);
+      expect(result).toBeNull();
+      expect(state.latestUpdatedAt).toBe('2026-11-10T14:30:00.000Z');
+    });
+
+    it('merges SUBMITTED status monotonically for equal timestamp payload', () => {
+      const state = {
+        currentRoundId: 'round-1',
+        latestUpdatedAt: '2026-11-10T14:30:00.000Z',
+        currentRoster: [
+          { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+          { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'PENDING' as const },
+        ],
+      };
+      const incoming: VotingStatusDto = {
+        roundId: 'round-1',
+        roster: [
+          { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' },
+          { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'SUBMITTED' },
+        ],
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      };
+
+      const result = acceptVoteStatus(state, incoming);
+      expect(result).toEqual([
+        { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+        { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'SUBMITTED' },
+      ]);
     });
   });
 });
