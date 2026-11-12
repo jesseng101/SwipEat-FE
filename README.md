@@ -1104,6 +1104,159 @@ the integration guide records the remaining QA and release checks.
 
 Browser tests drive the real frontend and backend with one isolated browser per participant: `E2E_ENV=staging npm run test:playwright` (or against a local stack with `npm run test:playwright`). The scenarios, variables and known issues are in [`playwright/README.md`](playwright/README.md). `npm test` (Vitest) does not run them.
 
+## Epic 3 foundation (T03, AB#84)
+
+Baseline: Epic 3 BA specification v1.2 (03 Nov 2026) and
+[API/socket contract](https://github.com/jesseng101/SwipEat-BE/blob/dev/docs/api-contract-epic3.md).
+T03 was validated against v0.2.1 at BE `7cdd237`; the BE document is the single source of truth.
+No contract copy is maintained in this repo.
+The contract is the transport source of truth when older task examples differ:
+status uses `{roundId, roster, updatedAt}`, and the draft key/schema follows §6.
+
+- `src/api/voting.ts` / `voting-schemas.ts`: typed entry, status, Submit and
+  Check Status; validates success payloads and preserves a validated own ballot
+  on conflict. Requests time out after 10 seconds; an uncertain Submit never
+  reports acceptance. Caller cancellation remains cancellation.
+- `src/stores/voting.ts`: room/session/round/deck-scoped private in-memory state
+  and local transitions. No reducer makes network requests or persists drafts.
+- `src/lib/voting-realtime.ts`: shares the room transport, recovers on reconnect,
+  ignores other-round/older events, makes Submitted absorbing even at equal
+  timestamps, and clears scoped content on terminal/session change/unmount.
+- With `VITE_ENABLE_EPIC3_VOTING=true`, included participants enter `/room/:roomCode/vote` after Epic 2
+  DECK_READY. Existing `/room/:code/deck` links also hand off there. Waiting and
+  excluded participants remain in Lobby, including a Host outside the round.
+- `VotingPage` is a read-only foundation shell using Huy's T08 PlaceCard and the
+  existing Leave control. Interactive Swipe/Review/Confirm are T09/T12/T13;
+  Huy's T14/T15 screens/panel plug into this data layer later.
+
+### Mock development and verification
+
+Set `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`, restart Vite, and complete the Epic 2 flow with three
+participants to reach the voting shell. No running BE is required.
+Alternatively use the fixture console setup on the app's development origin:
+
+```js
+const code = 'FIVE00';
+const token = 'mock-token-FIVE00-1';
+const context = await import('/src/api/context.ts');
+const session = await import('/src/lib/session.ts');
+const state = await context.startContext(code, token);
+session.saveSession(code, {
+  participantId: state.me.participantId,
+  participantToken: token,
+});
+const input = {
+  radiusKm: 3,
+  budget: 'NO_PREFERENCE',
+  cuisines: ['NO_PREFERENCE'],
+  dietary: [],
+  allergies: [],
+};
+for (const n of [1, 2, 3]) await context.submitCriteria(code, `mock-token-FIVE00-${n}`, input);
+await context.generateDeck(code, token, { proceedWithSubmittedOnly: true });
+location.assign(`/room/${code}/deck`);
+```
+
+On the resulting voting page, development console verification can exercise the
+foundation without claiming the interactive tasks are complete:
+
+```js
+const store = (await import('/src/stores/voting.ts')).useVotingStore;
+const api = await import('/src/api/voting.ts');
+const token = (await import('/src/lib/session.ts')).getSession('FIVE00').participantToken;
+// These actions are local only; inspect Network to confirm zero ballot POSTs.
+for (const p of store.getState().entry.places) store.getState().choose(p.placeId, 'PASS');
+store.getState().confirm();
+store.getState().cancelConfirm();
+// Emulate an explicit Confirm for the mock API smoke check:
+store.getState().confirm();
+store.getState().submitting();
+const s = store.getState();
+const body = {
+  roundId: s.entry.roundId,
+  deckId: s.entry.deckId,
+  deckVersion: s.entry.deckVersion,
+  choices: s.entry.places.map((p) => ({ placeId: p.placeId, decision: s.choices[p.placeId] })),
+  superLikePlaceId: s.superLikePlaceId,
+};
+await api.submitBallot('FIVE00', token, body); // ACCEPTED; mock event locks the shell
+await api.submitBallot('FIVE00', token, body); // ALREADY_ACCEPTED, same ballot
+await api.getMyBallot('FIVE00', token); // authoritative SUBMITTED
+```
+
+Mock controls: import `mockVotingStore` from `/src/mocks/voting-store.ts` and use
+`configure('FIVE00', {size: 1})`, `{size: 12}` or `{size: 20}` before entry (start
+with an upstream deck large enough). `{error: 'DECK_INVALID'}` and the other
+contract errors simulate rejected reads/writes. `{timeout: true}` simulates a send
+that was not accepted; `{loseResponse: true}` accepts but drops its HTTP response,
+so status recovery can still lock the ballot. Clear with `configure(code, {})`.
+Tests can also force errors with `x-swipeat-mock-error`.
+
+MSW emulates accepted server ballots in `swipeat:mock:ballots:v1` localStorage so
+independent mock tabs share server state. This is **mock server storage**, not
+T10 draft persistence; no production voting code uses it. Room and context mocks
+must be reset along with `mockVotingStore.reset()` for a clean fixture run.
+
+### Integration boundaries
+
+- T10/T11 (Đức) owns draft save/restore/cleanup and editor leases. T03 exports the
+  contract `LocalVoteDraft` type and read-only state hooks; it does not claim
+  refresh restoration, disk cleanup or single-editor enforcement is implemented.
+- T05/T07 (Đức) still implements real Submit/Check Status and terminal events.
+  Their contract shapes are available for MSW now; real integration is T17.
+- Merge order confirmed by Thy's re-review of `e67593c`: T03 (#40), then rebase
+  T15 (#32) onto it, then T14 (#33). Their rebases/integration are still pending;
+  this PR does not modify their branches.
+- `src/api/types.ts` and `src/api/voting-schemas.ts` are the shared DTO/validation
+  definitions. `src/api/voting.ts` re-exports schemas and aliases `getVotingEntry`
+  to `getVoting` for **names only**. These exports do not make #32/#33 compatible
+  as-is: consumers must use `roundId`/`me` on entry and the full timestamped status
+  object (`{roundId, roster, updatedAt}`), not an array. Rebase their implementations
+  and fixtures onto the shared contract rather than copying older validators.
+- `watchVoting` is the one route-level observer. The Zustand store alone owns
+  roster ordering, absorbing Submitted status and membership. T15's presentational
+  `VoteStatusPanel` should receive `roster` from the store. Do not merge a second
+  `watchVoteStatus` observer or `mergeVoteRosters` implementation alongside it.
+  T14's submitted screen should use the same route observer/store, not its own
+  status fetch/socket lifecycle. Reconcile those overlapping files on their PRs.
+  Align #33's older `/voting` and `/voting/submitted` links with the canonical
+  `/room/:roomCode/vote` route when rebasing. Reuse a single shared price-level
+  validator once #32's `priceLevelSchema` is reconciled; do not keep competing enums.
+- T10 uses the contract section 6 `LocalVoteDraft` (`schemaVersion`,
+  `choices: Record<string, BallotDecision>`, and scoped participant/round/deck identity). The provisional
+  `ballot-draft.ts` in #33 is not the shared persistence implementation; T10 must
+  replace/align it rather than introduce an additional persisted shape.
+- Recovery applies the timestamped `/voting/status` roster with entry atomically.
+  A newer socket roster cannot be replaced by an older REST snapshot or an
+  untimestamped entry. Equal timestamps still have the BE-documented membership
+  limitation; a monotonic BE revision is a separate coordinated change.
+- Transient background read failures (network/timeout/5xx) preserve the active
+  phase, including Confirm and Submitting, and show a non-blocking notice. Initial
+  load failures and deterministic deck/round errors use blocking Error; choices
+  remain in memory until valid recovery or lifecycle cleanup.
+  T13 must call `submitFailed(scope, code, httpStatus?)` when its POST fails or times
+  out, rather than `fail()` (which is for background reads). A transient or invalid
+  ballot submit failure returns to Review with choices and Super Like intact;
+  deck/round/invalid-response failures block further editing. Accepted/terminated
+  votes and obsolete scopes cannot be unlocked by a late submit failure.
+  T13 owns Retry/Check Status UI and must explicitly recover and validate the own
+  original ballot from `BallotConflictError` or `GET /voting/ballot/me` before calling
+  `accept()`. `ALREADY_SUBMITTED_CONFLICT` alone does not map to Submitted; this
+  foundation does not claim that the conflict/submit coordinator is implemented.
+  Visibility recovery skips a fresh snapshot for 30 seconds; reconnect and actual
+  invalidation still reconcile. T09 controls must visibly disable/show syncing
+  while `recovering` or `reconnecting`, matching the store's mutation guards.
+- `VITE_ENABLE_EPIC3_VOTING` defaults to **false**. The deployed Epic 2 handoff
+  remains `/room/:roomCode/deck`, with its eligible list and TEAM_SEED notice.
+  Direct voting URLs also return to that deck when disabled. Enable the flag only
+  for T03 development or once the interactive flow and backend are ready; remove
+  the temporary gate as part of the reviewed T09/integration handoff. Existing
+  Epic 2 QA scenarios retain the deck screen with the default configuration.
+
+Run `npm test`, `npm run lint`, `npm run build` and `npm run format:check`.
+`npm test` includes the T03 schema/API, state machine, mock privacy/idempotency,
+socket/recovery and route handoff tests; it does not run QA Playwright.
+
 ## Troubleshooting
 
 - **Blank page or `Invalid environment variables`** – `.env` has a wrong value; copy `.env.example` again.
