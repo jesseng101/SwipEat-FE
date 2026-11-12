@@ -7,6 +7,7 @@ import * as votingApi from '../api/voting';
 import type { ParticipantVoteStatusDto, VotingStatusDto } from '../api/types';
 import * as ballotDraftLib from '../lib/ballot-draft';
 import { RoomTransportContext } from '../lib/room-transport';
+import * as sessionLib from '../lib/session';
 import { saveSession } from '../lib/session';
 import * as socketLib from '../lib/socket';
 import { VotingSubmittedPage } from './VotingSubmittedPage';
@@ -380,7 +381,7 @@ describe('VotingSubmittedPage', () => {
     expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
   });
 
-  it('handles voting:terminated with ELIGIBILITY_LOST: clears ballot draft and transitions to late-joiner error view', async () => {
+  it('handles voting:terminated with ELIGIBILITY_LOST: clears ballot draft and transitions to distinct eligibility-lost error view', async () => {
     const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
     const initialStatus = createStatusFixture();
 
@@ -400,11 +401,15 @@ describe('VotingSubmittedPage', () => {
     });
 
     expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
-    expect(screen.getByText('Round in Progress')).toBeInTheDocument();
+    expect(screen.getByText('Voting Eligibility Ended')).toBeInTheDocument();
+    expect(
+      screen.getByText('You are no longer eligible to participate in this voting round.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Round in Progress')).not.toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
-  it('handles voting:terminated with ROUND_CANCELLED: clears ballot draft and transitions to terminal error view', async () => {
+  it('handles voting:terminated with ROUND_CANCELLED: clears ballot draft and navigates to Lobby without showing error state', async () => {
     const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
     const initialStatus = createStatusFixture();
 
@@ -419,16 +424,14 @@ describe('VotingSubmittedPage', () => {
       cb({ roundId: 'round-1', reason: 'ROUND_CANCELLED' }),
     );
 
-    await waitFor(() => {
-      expect(screen.getByTestId('voting-error-state')).toBeInTheDocument();
-    });
-
+    // Navigates directly to Lobby, clears draft, and does NOT render error state
+    expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
     expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
-    expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
-  it('handles voting:terminated with ROUND_ADVANCED: clears ballot draft and transitions to terminal error view', async () => {
+  it('handles voting:terminated with ROUND_ADVANCED: keeps Submitted/Waiting view without clearing draft or showing error', async () => {
     const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
     const initialStatus = createStatusFixture();
 
@@ -443,13 +446,10 @@ describe('VotingSubmittedPage', () => {
       cb({ roundId: 'round-1', reason: 'ROUND_ADVANCED' }),
     );
 
-    await waitFor(() => {
-      expect(screen.getByTestId('voting-error-state')).toBeInTheDocument();
-    });
-
-    expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
-    expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
-    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
+    // Accepted ballots remain accepted: keep Waiting view, no draft clearing, no error state
+    expect(clearDraftSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
   });
 
   it('ignores voting:terminated payload targeting a different round', async () => {
@@ -552,6 +552,44 @@ describe('VotingSubmittedPage', () => {
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
     expect(getStatusSpy).toHaveBeenCalledWith(roomCode, replacementToken);
     expect(mockTransport.socketFor).toHaveBeenCalledWith(replacementToken);
+  });
+
+  it('does not re-read storage session on redundant render cycles', async () => {
+    const getSessionSpy = vi.spyOn(sessionLib, 'getSession');
+    const initialStatus = createStatusFixture();
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
+
+    renderPage();
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+    const initialCalls = getSessionSpy.mock.calls.length;
+
+    // Simulate socket roster update causing component re-render
+    act(() => {
+      socketListeners['vote:status-changed']?.forEach((cb) =>
+        cb({
+          roundId: 'round-1',
+          roster: [
+            {
+              participantId: myParticipantId,
+              displayName: 'Quang Huy',
+              isHost: true,
+              status: 'SUBMITTED',
+            },
+            {
+              participantId: '00000000-0000-4000-8000-000000000002',
+              displayName: 'Guest 2',
+              isHost: false,
+              status: 'SUBMITTED',
+            },
+          ],
+          updatedAt: '2026-11-10T14:32:00.000Z',
+        }),
+      );
+    });
+
+    // Re-render happened, but getSession was NOT called again during render
+    expect(getSessionSpy.mock.calls.length).toBe(initialCalls);
   });
 
   it('unmounts cleanly and removes socket listeners without disconnecting shared transport', async () => {

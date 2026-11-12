@@ -159,11 +159,28 @@ export function clearBallotDraft(target: BallotDraftScope | string): void {
   try {
     if (typeof target === 'string') {
       const roomUpper = target.trim().toUpperCase();
-      const roomDraftPattern = new RegExp(`^${ROOM_PREFIX}(v\\d+:)?${roomUpper}:`);
+      if (!roomUpper) return;
+
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && roomDraftPattern.test(key)) {
+        if (!key || !key.startsWith(ROOM_PREFIX)) continue;
+
+        const remainder = key.slice(ROOM_PREFIX.length);
+        const parts = remainder.split(':');
+        // Schema key structure:
+        // Versioned: swipeat:ballot-draft:v<version>:<ROOM>:<roundId>:<participantId>:<deckId>:<deckVersion>
+        // Unversioned: swipeat:ballot-draft:<ROOM>:<roundId>...
+        let candidateRoom = '';
+        const firstPart = parts[0];
+        const secondPart = parts[1];
+        if (firstPart && secondPart && firstPart.startsWith('v') && /^\d+$/.test(firstPart.slice(1))) {
+          candidateRoom = secondPart;
+        } else if (firstPart) {
+          candidateRoom = firstPart;
+        }
+
+        if (candidateRoom === roomUpper) {
           keysToRemove.push(key);
         }
       }

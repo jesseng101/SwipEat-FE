@@ -307,4 +307,51 @@ describe('ballot-draft (T10 / AC-05 / BR-25 / Contract §6)', () => {
     expect(localStorage.getItem('custom-app:room:AB12CD:data')).toBe('important-data');
     expect(localStorage.getItem('unrelated:AB12CD:state')).toBe('should-not-be-deleted');
   });
+
+  it('prevents regex metacharacters from deleting arbitrary rooms or non-matching keys (regression)', () => {
+    // 1. Populate drafts for two distinct rooms
+    saveBallotDraft(scope, { choices: { 'place-1': { placeId: 'place-1', action: 'LIKE' } } });
+    saveBallotDraft(
+      {
+        roomCode: 'OTHER',
+        roundId: 'round-1',
+        participantId: 'p-1',
+        deckId: 'deck-1',
+        deckVersion: 1,
+      },
+      { choices: { 'place-2': { placeId: 'place-2', action: 'PASS' } } },
+    );
+
+    // 2. Try clearing with wildcard and regex metacharacters
+    clearBallotDraft('.*');
+    clearBallotDraft('AB.*');
+    clearBallotDraft('[A-Z]+');
+    clearBallotDraft('(AB12CD|OTHER)');
+    clearBallotDraft('^swipeat:');
+    clearBallotDraft('AB12CD+');
+
+    // Both rooms must remain untouched
+    expect(getBallotDraft(scope)).not.toBeNull();
+    expect(
+      getBallotDraft({
+        roomCode: 'OTHER',
+        roundId: 'round-1',
+        participantId: 'p-1',
+        deckId: 'deck-1',
+        deckVersion: 1,
+      }),
+    ).not.toBeNull();
+  });
+
+  it('safely ignores empty or malformed room strings without deleting any keys (regression)', () => {
+    saveBallotDraft(scope, { choices: { 'place-1': { placeId: 'place-1', action: 'LIKE' } } });
+    localStorage.setItem('swipeat:session:AB12CD', 'active-session');
+
+    clearBallotDraft('');
+    clearBallotDraft('   ');
+    clearBallotDraft(' \t\n ');
+
+    expect(getBallotDraft(scope)).not.toBeNull();
+    expect(localStorage.getItem('swipeat:session:AB12CD')).toBe('active-session');
+  });
 });

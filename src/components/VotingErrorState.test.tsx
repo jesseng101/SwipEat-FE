@@ -160,6 +160,26 @@ describe('VotingErrorState (WF-04)', () => {
     ).toBeInTheDocument();
   });
 
+  it('renders distinct eligibility-lost state with Return to Lobby', () => {
+    const onBackToLobby = vi.fn();
+
+    render(
+      <MemoryRouter>
+        <VotingErrorState kind="eligibility-lost" roomCode="AB12CD" onBackToLobby={onBackToLobby} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('Voting Eligibility Ended')).toBeInTheDocument();
+    expect(
+      screen.getByText('You are no longer eligible to participate in this voting round.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Round in Progress')).not.toBeInTheDocument();
+
+    const backLobbyBtn = screen.getByTestId('voting-back-to-lobby-button');
+    fireEvent.click(backLobbyBtn);
+    expect(onBackToLobby).toHaveBeenCalledTimes(1);
+  });
+
   it('associates aria-labelledby with the unique heading id (useId)', () => {
     render(
       <MemoryRouter>

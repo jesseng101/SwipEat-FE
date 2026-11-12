@@ -4,7 +4,13 @@ import { Link } from 'react-router-dom';
 import { getErrorMessage } from '../lib/errors';
 
 export type VotingErrorKind =
-  'timed-out' | 'rejected' | 'conflict' | 'terminal' | 'upstream-deck' | 'late-joiner';
+  | 'timed-out'
+  | 'rejected'
+  | 'conflict'
+  | 'terminal'
+  | 'upstream-deck'
+  | 'late-joiner'
+  | 'eligibility-lost';
 
 export interface VotingErrorStateProps {
   kind: VotingErrorKind;
@@ -25,6 +31,7 @@ const titles: Record<VotingErrorKind, string> = {
   terminal: 'Voting Session Ended',
   'upstream-deck': 'Unable to Load Places',
   'late-joiner': 'Round in Progress',
+  'eligibility-lost': 'Voting Eligibility Ended',
 };
 
 /**
@@ -63,6 +70,9 @@ export function VotingErrorState({
         return 'The group’s places could not be loaded. No votes were recorded.';
       case 'late-joiner':
         return 'A round is in progress. You will join the next one.';
+      case 'eligibility-lost':
+        if (errorCode) return getErrorMessage(errorCode);
+        return 'You are no longer eligible to participate in this voting round.';
       default:
         return 'Something went wrong. Please try again.';
     }
@@ -127,14 +137,14 @@ export function VotingErrorState({
           </button>
         )}
 
-        {/* Back to Lobby action (for timed-out, upstream-deck, late-joiner, conflict, or non-closing errors) */}
+        {/* Back to Lobby action (for timed-out, upstream-deck, late-joiner, eligibility-lost, conflict, or non-closing errors) */}
         {!isTerminalOrRoomClosed && roomCode && onBackToLobby && (
           <button
             type="button"
             onClick={onBackToLobby}
             data-testid="voting-back-to-lobby-button"
             className={`min-h-12 w-full rounded-xl border border-line px-4 py-3 font-bold text-ink shadow-xs hover:bg-field focus-visible:outline-2 focus-visible:outline-brand-800 ${
-              kind === 'upstream-deck' || kind === 'late-joiner'
+              kind === 'upstream-deck' || kind === 'late-joiner' || kind === 'eligibility-lost'
                 ? 'bg-brand-500 text-on-brand hover:bg-brand-400 border-transparent'
                 : 'bg-surface'
             }`}

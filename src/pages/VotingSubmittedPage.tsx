@@ -53,10 +53,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
   );
 
   useEffect(() => {
-    // Re-read storage session on mount / retry to ensure replacement tokens are used
-    const activeSession = (roomCode ? getSession(roomCode) : null) ?? session;
-
-    if (!roomCode || !activeSession) {
+    if (!roomCode || !session) {
       navigate('/');
       return;
     }
@@ -142,14 +139,14 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
 
     async function initialize() {
       try {
-        const status = await getVotingStatus(roomCode!, activeSession!.participantToken);
+        const status = await getVotingStatus(roomCode!, session!.participantToken);
         if (isCancelled) return;
 
         // Check authoritative acceptance: Fail closed. If participant is absent or not SUBMITTED,
         // redirect to the safest existing Lobby route (BR-14, BR-17, NFR-06)
         // TODO (T09): Route non-submitted users to the Swipe/Review route when T09 provides it;
         // current Lobby fallback is acceptable meanwhile.
-        const me = status.roster.find((p) => p.participantId === activeSession!.participantId);
+        const me = status.roster.find((p) => p.participantId === session!.participantId);
         if (me?.status !== 'SUBMITTED') {
           navigate(`/room/${roomCode}`, { replace: true });
           return;
@@ -163,20 +160,20 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
 
         // Reuse shared RoomConnectionBoundary transport; fallback to connectLobby only if standalone
         socket = transport
-          ? transport.socketFor(activeSession!.participantToken)
-          : connectLobby(activeSession!.participantToken);
+          ? transport.socketFor(session!.participantToken)
+          : connectLobby(session!.participantToken);
 
         cleanupWatcher = watchVoteStatus({
           socket,
           roomCode: roomCode!,
-          token: activeSession!.participantToken,
+          token: session!.participantToken,
           roundId: status.roundId,
           initial: status,
           skipInitialConnect: false,
           onRoster: (updatedRoster) => {
             if (isCancelled) return;
             const myStatus = updatedRoster.find(
-              (p) => p.participantId === activeSession!.participantId,
+              (p) => p.participantId === session!.participantId,
             );
             if (myStatus?.status !== 'SUBMITTED') {
               // TODO (T09): Route non-submitted users to the Swipe/Review route when T09 provides it;
@@ -209,13 +206,27 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
           ) {
             return;
           }
+
+          if (payload.reason === 'ROUND_CANCELLED') {
+            if (roomCode) {
+              clearBallotDraft(roomCode);
+            }
+            navigate(`/room/${roomCode}`, { replace: true });
+            return;
+          }
+
+          if (payload.reason === 'ROUND_ADVANCED') {
+            // Accepted ballots remain accepted. Keep the Submitted/Waiting view (until Epic 4 routing exists);
+            // do not clear accepted state and do not display an error.
+            return;
+          }
+
           if (payload.reason === 'ELIGIBILITY_LOST') {
             if (roomCode) {
               clearBallotDraft(roomCode);
             }
-            setErrorState({ kind: 'late-joiner', errorCode: payload.reason });
-          } else {
-            handleTerminal(payload.reason);
+            setErrorState({ kind: 'eligibility-lost', errorCode: payload.reason });
+            return;
           }
         };
 
@@ -250,8 +261,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
     };
   }, [roomCode, session, navigate, handleTerminal, retryCount, transport]);
 
-  const activeSession = (roomCode ? getSession(roomCode) : null) ?? session;
-  if (!roomCode || !activeSession) return null;
+  if (!roomCode || !session) return null;
 
   if (errorState) {
     return (
@@ -287,7 +297,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
   return (
     <VotingSubmittedView
       roster={roster}
-      myParticipantId={activeSession.participantId}
+      myParticipantId={session.participantId}
       onBackToLobby={() => navigate(`/room/${roomCode}`)}
     />
   );

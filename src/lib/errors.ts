@@ -44,6 +44,7 @@ const errorMessages = {
   NOT_ROUND_PARTICIPANT: 'A round is in progress. You will join the next one.',
   ROUND_NOT_READY: 'The voting round is not ready yet. Please wait.',
   VOTING_TERMINATED: 'This voting round has ended.',
+  ELIGIBILITY_LOST: 'You are no longer eligible to participate in this voting round.',
   VOTING_TIMED_OUT:
     'Submission timed out without server confirmation. Your choices are saved. Please check status or retry.',
   ALREADY_SUBMITTED_CONFLICT: 'Your vote has already been submitted and recorded for this round.',
