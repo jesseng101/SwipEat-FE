@@ -1044,7 +1044,7 @@ describe('watchVoteStatus', () => {
       expect(onRoster).toHaveBeenCalledWith(validPayload.roster);
     });
 
-    it('surfaces schema validation failure via onError when reconcile response fails votingStatusSchema', async () => {
+    it('surfaces schema validation failure via onError when reconcile response fails votingStatusSchema and does not overwrite state', async () => {
       const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
       const mockSocket = {
         connected: false,
@@ -1054,6 +1054,12 @@ describe('watchVoteStatus', () => {
         }),
         off: vi.fn(),
       } as unknown as LobbySocket;
+
+      const initialBaseline: VotingStatusDto = {
+        roundId: 'round-1',
+        roster: [{ participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' }],
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      };
 
       const malformedPayload = {
         roundId: 'round-1',
@@ -1069,6 +1075,7 @@ describe('watchVoteStatus', () => {
         socket: mockSocket,
         roomCode: 'AB12CD',
         token: 'mock-token',
+        initial: initialBaseline,
         onRoster,
         onError,
       });
@@ -1076,8 +1083,25 @@ describe('watchVoteStatus', () => {
       listeners['disconnect']?.[0]?.();
       await listeners['connect']?.[0]?.();
 
+      // Validation error surfaced via onError; roster callback not invoked with malformed data
       expect(onError).toHaveBeenCalledWith(expect.any(Error));
       expect(onRoster).not.toHaveBeenCalled();
+
+      // Subsequent socket event for round-1 still monotonically preserves SUBMITTED status from baseline
+      const socketPayload: VotingStatusDto = {
+        roundId: 'round-1',
+        roster: [
+          { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'PENDING' },
+          { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'SUBMITTED' },
+        ],
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      };
+
+      listeners['vote:status-changed']?.forEach((cb) => cb(socketPayload));
+      expect(onRoster).toHaveBeenCalledWith([
+        { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+        { participantId: 'p-2', displayName: 'Guest', isHost: false, status: 'SUBMITTED' },
+      ]);
     });
 
     it('suppresses onError callback when invalid reconcile response resolves after cleanup', async () => {
