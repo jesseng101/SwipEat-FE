@@ -111,7 +111,16 @@ export function createVotingStore() {
         current.entry.deckId === entry.deckId &&
         current.entry.deckVersion === entry.deckVersion;
       if (sameDeck && JSON.stringify(current.entry!.places) !== JSON.stringify(entry.places)) {
-        set({ ...privateEmpty, phase: 'ERROR', error: 'DECK_INVALID' });
+        // Drop the poisoned snapshot too. Keeping it would make every retry compare
+        // against the old places and fail forever, even after the server is consistent.
+        set({
+          ...privateEmpty,
+          entry: null,
+          roster: [],
+          updatedAt: null,
+          phase: 'ERROR',
+          error: 'DECK_INVALID',
+        });
         return;
       }
       const locked = entry.myStatus === 'SUBMITTED' || (sameDeck && current.phase === 'SUBMITTED');
@@ -330,6 +339,12 @@ export function createVotingStore() {
     setReadOnly: (value) => {
       const s = get();
       if (['SUBMITTED', 'TERMINATED', 'SUBMITTING'].includes(s.phase)) return;
+      // A blocking ERROR must not be unlocked (or hidden) by an ownership change;
+      // recover() applies the flag once the error is resolved.
+      if (s.phase === 'ERROR') {
+        set({ readOnly: value });
+        return;
+      }
       set({
         readOnly: value,
         phase: !s.entry

@@ -158,6 +158,32 @@ describe('T03 private voting state', () => {
     expect(store.getState().error).toBe('DECK_INVALID');
     expect(store.getState().choices).toEqual({});
   });
+  it('recovers on retry after a DECK_INVALID snapshot instead of failing forever', () => {
+    const changed = votingEntry();
+    changed.places[0]!.name = 'Changed venue';
+    store.getState().recover(scope, changed);
+    expect(store.getState().phase).toBe('ERROR');
+    store.getState().recover(scope, changed);
+    expect(store.getState().phase).toBe('SWIPE');
+    expect(store.getState().error).toBeNull();
+    expect(store.getState().entry?.places[0]?.name).toBe('Changed venue');
+  });
+  it('keeps a blocking ERROR when edit ownership changes', () => {
+    store.getState().fail(scope, 'DECK_INVALID');
+    store.getState().setReadOnly(false);
+    expect(store.getState().phase).toBe('ERROR');
+    store.getState().choose('place-1', 'LIKE');
+    expect(store.getState().choices).toEqual({});
+    store.getState().setReadOnly(true);
+    expect(store.getState().phase).toBe('ERROR');
+    store.getState().recover(scope, votingEntry());
+    expect(store.getState().phase).toBe('READ_ONLY');
+  });
+  it.each([408, 429])('treats HTTP %i as a transient background error', (status) => {
+    store.getState().fail(scope, 'HTTP_ERROR', status);
+    expect(store.getState().phase).toBe('SWIPE');
+    expect(store.getState().error).toBe('HTTP_ERROR');
+  });
   it.each([1, 12, 20])(
     'records exactly one choice per card and reaches Review after %i cards',
     (size) => {

@@ -43,6 +43,9 @@ export function isTransientVotingError(code: string, httpStatus?: number) {
     return false;
   return (
     ['NETWORK_ERROR', 'INTERNAL_ERROR', 'SUBMISSION_UNCONFIRMED', 'TIMEOUT'].includes(code) ||
+    // Proxy/rate-limit answers say nothing about the deck, so retry later.
+    httpStatus === 408 ||
+    httpStatus === 429 ||
     (httpStatus !== undefined && httpStatus >= 500 && httpStatus <= 599)
   );
 }
