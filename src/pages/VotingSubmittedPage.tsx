@@ -216,8 +216,12 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
           }
 
           if (payload.reason === 'ROUND_ADVANCED') {
-            // Accepted ballots remain accepted. Keep the Submitted/Waiting view (until Epic 4 routing exists);
-            // do not clear accepted state and do not display an error.
+            // Accepted ballots remain accepted on the server (BR-14, BR-18). Keep the Submitted/Waiting view
+            // (until Epic 4 routing exists); do not display an error or redirect.
+            // Per BA VE-22, BR-24, and FR-35, erase device-local draft and temporary vote content on round change.
+            if (roomCode) {
+              clearBallotDraft(roomCode);
+            }
             return;
           }
 

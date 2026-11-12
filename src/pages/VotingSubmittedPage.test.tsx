@@ -431,7 +431,7 @@ describe('VotingSubmittedPage', () => {
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
-  it('handles voting:terminated with ROUND_ADVANCED: keeps Submitted/Waiting view without clearing draft or showing error', async () => {
+  it('handles voting:terminated with ROUND_ADVANCED: clears local draft (VE-22, BR-24, FR-35) while preserving accepted Submitted/Waiting view without error', async () => {
     const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
     const initialStatus = createStatusFixture();
 
@@ -446,8 +446,9 @@ describe('VotingSubmittedPage', () => {
       cb({ roundId: 'round-1', reason: 'ROUND_ADVANCED' }),
     );
 
-    // Accepted ballots remain accepted: keep Waiting view, no draft clearing, no error state
-    expect(clearDraftSpy).not.toHaveBeenCalled();
+    // Per BA VE-22, BR-24, and FR-35: device-local draft is erased on round change.
+    expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
+    // Server-accepted ballot remains immutable and accepted (BR-14, BR-18): UI keeps Submitted/Waiting view, no error state or lobby redirect
     expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
   });
