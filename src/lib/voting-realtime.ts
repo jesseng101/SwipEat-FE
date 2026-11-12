@@ -171,6 +171,9 @@ export function watchVoteStatus({
 
       const parsed = votingStatusSchema.safeParse(statusResponse);
       if (!parsed.success) {
+        if (!isStopped && !controller.signal.aborted) {
+          onError?.(parsed.error);
+        }
         return;
       }
 

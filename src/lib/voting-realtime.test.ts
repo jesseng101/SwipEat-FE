@@ -1043,6 +1043,163 @@ describe('watchVoteStatus', () => {
       listeners['vote:status-changed']?.forEach((cb) => cb(validPayload));
       expect(onRoster).toHaveBeenCalledWith(validPayload.roster);
     });
+
+    it('surfaces schema validation failure via onError when reconcile response fails votingStatusSchema', async () => {
+      const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+      const mockSocket = {
+        connected: false,
+        on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+          listeners[event] = listeners[event] || [];
+          listeners[event].push(fn);
+        }),
+        off: vi.fn(),
+      } as unknown as LobbySocket;
+
+      const malformedPayload = {
+        roundId: 'round-1',
+        roster: [{ participantId: 'p-1', displayName: 'Corrupt' }],
+        updatedAt: 'not-a-date',
+      } as unknown as VotingStatusDto;
+
+      vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(malformedPayload);
+
+      const onRoster = vi.fn();
+      const onError = vi.fn();
+      watchVoteStatus({
+        socket: mockSocket,
+        roomCode: 'AB12CD',
+        token: 'mock-token',
+        onRoster,
+        onError,
+      });
+
+      listeners['disconnect']?.[0]?.();
+      await listeners['connect']?.[0]?.();
+
+      expect(onError).toHaveBeenCalledWith(expect.any(Error));
+      expect(onRoster).not.toHaveBeenCalled();
+    });
+
+    it('suppresses onError callback when invalid reconcile response resolves after cleanup', async () => {
+      const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+      const mockSocket = {
+        connected: false,
+        on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+          listeners[event] = listeners[event] || [];
+          listeners[event].push(fn);
+        }),
+        off: vi.fn(),
+      } as unknown as LobbySocket;
+
+      let resolveFetch!: (value: VotingStatusDto) => void;
+      const slowFetch = new Promise<VotingStatusDto>((resolve) => {
+        resolveFetch = resolve;
+      });
+
+      vi.spyOn(votingApi, 'getVotingStatus').mockImplementation(() => slowFetch);
+
+      const onRoster = vi.fn();
+      const onError = vi.fn();
+      const cleanup = watchVoteStatus({
+        socket: mockSocket,
+        roomCode: 'AB12CD',
+        token: 'mock-token',
+        onRoster,
+        onError,
+      });
+
+      listeners['disconnect']?.[0]?.();
+      const connectPromise = listeners['connect']?.[0]?.();
+
+      // Cancel subscription while fetch is in-flight
+      cleanup();
+
+      // Resolve with malformed payload that fails schema
+      const malformedPayload = {
+        roundId: 'round-1',
+        roster: [{ participantId: 'p-1' }],
+        updatedAt: 'bad-date',
+      } as unknown as VotingStatusDto;
+
+      resolveFetch(malformedPayload);
+      await connectPromise;
+
+      expect(onError).not.toHaveBeenCalled();
+      expect(onRoster).not.toHaveBeenCalled();
+    });
+
+    it('suppresses onError callback when invalid reconcile response was aborted/superseded by rapid reconnect', async () => {
+      const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
+      const mockSocket = {
+        connected: false,
+        on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+          listeners[event] = listeners[event] || [];
+          listeners[event].push(fn);
+        }),
+        off: vi.fn(),
+      } as unknown as LobbySocket;
+
+      let resolveFirst!: (value: VotingStatusDto) => void;
+      let resolveSecond!: (value: VotingStatusDto) => void;
+
+      const firstFetch = new Promise<VotingStatusDto>((resolve) => {
+        resolveFirst = resolve;
+      });
+      const secondFetch = new Promise<VotingStatusDto>((resolve) => {
+        resolveSecond = resolve;
+      });
+
+      let callCount = 0;
+      vi.spyOn(votingApi, 'getVotingStatus').mockImplementation(() => {
+        callCount++;
+        return callCount === 1 ? firstFetch : secondFetch;
+      });
+
+      const onRoster = vi.fn();
+      const onError = vi.fn();
+      watchVoteStatus({
+        socket: mockSocket,
+        roomCode: 'AB12CD',
+        token: 'mock-token',
+        onRoster,
+        onError,
+      });
+
+      // First reconnect triggers first fetch
+      listeners['disconnect']?.[0]?.();
+      const firstConnectPromise = listeners['connect']?.[0]?.();
+
+      // Rapid second reconnect supersedes the first
+      listeners['disconnect']?.[0]?.();
+      const secondConnectPromise = listeners['connect']?.[0]?.();
+
+      // First fetch resolves with invalid payload: must be suppressed because it was aborted
+      const malformedPayload = {
+        roundId: 'round-1',
+        roster: [{ participantId: 'p-1' }],
+        updatedAt: 'bad-date',
+      } as unknown as VotingStatusDto;
+
+      resolveFirst(malformedPayload);
+      await firstConnectPromise;
+
+      expect(onError).not.toHaveBeenCalled();
+
+      // Second fetch resolves with valid authoritative payload
+      const validRoster: ParticipantVoteStatusDto[] = [
+        { participantId: 'p-1', displayName: 'Host', isHost: true, status: 'SUBMITTED' },
+      ];
+      resolveSecond({
+        roundId: 'round-1',
+        roster: validRoster,
+        updatedAt: '2026-11-10T14:30:00.000Z',
+      });
+      await secondConnectPromise;
+
+      expect(onError).not.toHaveBeenCalled();
+      expect(onRoster).toHaveBeenCalledTimes(1);
+      expect(onRoster).toHaveBeenCalledWith(validRoster);
+    });
   });
 
   describe('acceptVoteStatus helper (Review Finding 3)', () => {
