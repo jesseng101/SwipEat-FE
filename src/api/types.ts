@@ -359,3 +359,11 @@ export interface VotingStatusDto {
 }
 
 export type VoteStatusChangedPayload = VotingStatusDto;
+
+export type VotingTerminationReason = 'ELIGIBILITY_LOST' | 'ROUND_CANCELLED' | 'ROUND_ADVANCED';
+
+export interface VotingTerminatedPayload {
+  roundId: string;
+  reason: VotingTerminationReason;
+}
+

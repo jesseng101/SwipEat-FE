@@ -5,6 +5,7 @@ import type {
   ContextServerToClientEvents,
   LobbyStateDto,
   VotingStatusDto,
+  VotingTerminatedPayload,
 } from '../api/types';
 import { env } from '../config/env';
 
@@ -14,6 +15,7 @@ interface ServerEvents extends ContextServerToClientEvents {
   'room:closed': (payload: { roomCode: string }) => void;
   'room:expired': (payload: { roomCode: string }) => void;
   'vote:status-changed': (payload: VotingStatusDto) => void;
+  'voting:terminated': (payload: VotingTerminatedPayload) => void;
 }
 interface ClientEvents {
   'lobby:sync': (

@@ -235,4 +235,76 @@ describe('ballot-draft (T10 / AC-05 / BR-25 / Contract §6)', () => {
       }),
     ).toBeNull();
   });
+
+  it('clear-by-room removes only ballot-draft keys in that room, never touching non-draft or other rooms (regression)', () => {
+    // 1. Save ballot drafts for room AB12CD (multiple participants)
+    saveBallotDraft(scope, {
+      choices: { 'place-1': { placeId: 'place-1', action: 'LIKE' } },
+    });
+    saveBallotDraft(
+      {
+        roomCode: 'AB12CD',
+        roundId: 'round-1',
+        participantId: 'p-2',
+        deckId: 'deck-1',
+        deckVersion: 1,
+      },
+      {
+        choices: { 'place-2': { placeId: 'place-2', action: 'PASS' } },
+      },
+    );
+
+    // 2. Save ballot draft for a different room OTHER
+    saveBallotDraft(
+      {
+        roomCode: 'OTHER',
+        roundId: 'round-1',
+        participantId: 'p-1',
+        deckId: 'deck-1',
+        deckVersion: 1,
+      },
+      {
+        choices: { 'place-3': { placeId: 'place-3', action: 'LIKE' } },
+      },
+    );
+
+    // 3. Save non-draft keys in localStorage containing the room code segment
+    localStorage.setItem('swipeat:session:AB12CD', JSON.stringify({ token: 'abc' }));
+    localStorage.setItem('swipeat:criteria:AB12CD', JSON.stringify({ radiusKm: 5 }));
+    localStorage.setItem('custom-app:room:AB12CD:data', 'important-data');
+    localStorage.setItem('unrelated:AB12CD:state', 'should-not-be-deleted');
+
+    // 4. Clear by room string with whitespace and lower-case to test normalization
+    clearBallotDraft(' ab12cd ');
+
+    // Verification:
+    // AB12CD ballot drafts must be cleared
+    expect(getBallotDraft(scope)).toBeNull();
+    expect(
+      getBallotDraft({
+        roomCode: 'AB12CD',
+        roundId: 'round-1',
+        participantId: 'p-2',
+        deckId: 'deck-1',
+        deckVersion: 1,
+      }),
+    ).toBeNull();
+
+    // OTHER room ballot draft must remain intact
+    expect(
+      getBallotDraft({
+        roomCode: 'OTHER',
+        roundId: 'round-1',
+        participantId: 'p-1',
+        deckId: 'deck-1',
+        deckVersion: 1,
+      }),
+    ).not.toBeNull();
+
+    // Non-draft keys in localStorage must NEVER be removed
+    expect(localStorage.getItem('swipeat:session:AB12CD')).toBe(JSON.stringify({ token: 'abc' }));
+    expect(localStorage.getItem('swipeat:criteria:AB12CD')).toBe(JSON.stringify({ radiusKm: 5 }));
+    expect(localStorage.getItem('custom-app:room:AB12CD:data')).toBe('important-data');
+    expect(localStorage.getItem('unrelated:AB12CD:state')).toBe('should-not-be-deleted');
+  });
 });

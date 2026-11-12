@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 
 import { ApiError } from '../api/client';
 import { getVotingStatus } from '../api/voting';
-import type { ParticipantVoteStatusDto } from '../api/types';
+import type { ParticipantVoteStatusDto, VotingTerminatedPayload } from '../api/types';
 import { VotingErrorState, type VotingErrorKind } from '../components/VotingErrorState';
 import { VotingSubmittedView } from '../components/VotingSubmittedView';
 import { clearBallotDraft } from '../lib/ballot-draft';
@@ -12,16 +12,26 @@ import { getSession } from '../lib/session';
 import { connectLobby, type LobbySocket } from '../lib/socket';
 import { watchVoteStatus } from '../lib/voting-realtime';
 
+// TODO (T09/T10 / #40): Resolve schema/version/phase alignment for the persisted ballot draft
+// shape and voting routes after a shared route/data-layer decision.
+
 export function VotingSubmittedPage() {
   const { roomCode } = useParams<{ roomCode: string }>();
+
+  // Key by roomCode so route changes tear down state and avoid stale session credentials
+  return <VotingSubmittedInner key={roomCode ?? ''} roomCode={roomCode} />;
+}
+
+function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
   const navigate = useNavigate();
   const transport = useRoomTransport();
 
   // Hold session in state to avoid re-reading storage every render (fixing infinite loop)
-  const [session] = useState(() => (roomCode ? getSession(roomCode) : null));
+  const [session, setSession] = useState(() => (roomCode ? getSession(roomCode) : null));
 
   const [roster, setRoster] = useState<ParticipantVoteStatusDto[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasSubmitted, setHasSubmitted] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [errorState, setErrorState] = useState<{
     kind: VotingErrorKind;
@@ -30,6 +40,7 @@ export function VotingSubmittedPage() {
 
   // Track if current participant has authoritatively reached SUBMITTED state (BR-14, BR-17)
   const hasSubmittedRef = useRef(false);
+  const activeRoundIdRef = useRef<string | null>(null);
 
   const handleTerminal = useCallback(
     (code: string) => {
@@ -42,7 +53,10 @@ export function VotingSubmittedPage() {
   );
 
   useEffect(() => {
-    if (!roomCode || !session) {
+    // Re-read storage session on mount / retry to ensure replacement tokens are used
+    const activeSession = (roomCode ? getSession(roomCode) : null) ?? session;
+
+    if (!roomCode || !activeSession) {
       navigate('/');
       return;
     }
@@ -54,6 +68,7 @@ export function VotingSubmittedPage() {
     let onRoomClosed: (() => void) | null = null;
     let onRoomExpired: (() => void) | null = null;
     let onSessionEnded: (() => void) | null = null;
+    let onVotingTerminated: ((payload: VotingTerminatedPayload) => void) | null = null;
 
     const handleError = (err: unknown) => {
       if (isCancelled) return;
@@ -62,6 +77,8 @@ export function VotingSubmittedPage() {
       if (err instanceof ApiError) {
         // Inspect server error codes before broad HTTP statuses (Requirement 3)
         // Terminal room or session errors:
+        // Contract note: SESSION_EXPIRED handling is retained alongside INVALID_SESSION
+        // until contract certainty confirms if SESSION_EXPIRED is formally distinct or legacy.
         if (
           err.code === 'ROOM_CLOSED' ||
           err.code === 'ROOM_EXPIRED' ||
@@ -75,21 +92,23 @@ export function VotingSubmittedPage() {
 
         // Eligibility errors (terminal for this participant in this round):
         if (err.code === 'NOT_A_PARTICIPANT' || err.code === 'NOT_ROUND_PARTICIPANT') {
+          if (roomCode) {
+            clearBallotDraft(roomCode);
+          }
           setErrorState({ kind: 'late-joiner', errorCode: err.code });
           return;
         }
 
         // Round transition / not ready handling:
         if (err.code === 'ROUND_NOT_READY') {
-          // Follow-up dependency (T05 / T09):
-          // When a participant refreshes the submitted page during a later Epic phase (e.g. tallying or
-          // transitioning to Epic 4 results), GET /voting/status returns 409 ROUND_NOT_READY.
-          // At this point, the status roster is unavailable. To authoritatively verify whether this user
-          // submitted their ballot without false failure or pending claims, T05 must supply
-          // GET /voting/ballot/me.
-          // Until T05 is available, avoid falsely claiming the user is pending or failed:
-          // treat as submitted and waiting for results (BR-14, FR-24).
-          hasSubmittedRef.current = true;
+          if (!hasSubmittedRef.current) {
+            // Direct navigation before voting is ready or before authoritative acceptance:
+            // Do not set hasSubmittedRef, do not render VotingSubmittedView, and do not subscribe as an accepted voter.
+            navigate(`/room/${roomCode}`, { replace: true });
+            return;
+          }
+          // Participant was already authoritatively SUBMITTED in this round.
+          // During round transition to results/tallying, avoid falsely claiming pending or failed.
           return;
         }
 
@@ -123,38 +142,42 @@ export function VotingSubmittedPage() {
 
     async function initialize() {
       try {
-        const status = await getVotingStatus(roomCode!, session!.participantToken);
+        const status = await getVotingStatus(roomCode!, activeSession!.participantToken);
         if (isCancelled) return;
 
         // Check authoritative acceptance: Fail closed. If participant is absent or not SUBMITTED,
         // redirect to the safest existing Lobby route (BR-14, BR-17, NFR-06)
         // TODO (T09): Route non-submitted users to the Swipe/Review route when T09 provides it;
         // current Lobby fallback is acceptable meanwhile.
-        const me = status.roster.find((p) => p.participantId === session!.participantId);
+        const me = status.roster.find((p) => p.participantId === activeSession!.participantId);
         if (me?.status !== 'SUBMITTED') {
           navigate(`/room/${roomCode}`, { replace: true });
           return;
         }
 
         hasSubmittedRef.current = true;
+        setHasSubmitted(true);
+        activeRoundIdRef.current = status.roundId;
         setRoster(status.roster);
         setLoading(false);
 
         // Reuse shared RoomConnectionBoundary transport; fallback to connectLobby only if standalone
         socket = transport
-          ? transport.socketFor(session!.participantToken)
-          : connectLobby(session!.participantToken);
+          ? transport.socketFor(activeSession!.participantToken)
+          : connectLobby(activeSession!.participantToken);
 
         cleanupWatcher = watchVoteStatus({
           socket,
           roomCode: roomCode!,
-          token: session!.participantToken,
+          token: activeSession!.participantToken,
           roundId: status.roundId,
           initial: status,
           skipInitialConnect: false,
           onRoster: (updatedRoster) => {
             if (isCancelled) return;
-            const myStatus = updatedRoster.find((p) => p.participantId === session!.participantId);
+            const myStatus = updatedRoster.find(
+              (p) => p.participantId === activeSession!.participantId,
+            );
             if (myStatus?.status !== 'SUBMITTED') {
               // TODO (T09): Route non-submitted users to the Swipe/Review route when T09 provides it;
               // current Lobby fallback is acceptable meanwhile.
@@ -177,11 +200,30 @@ export function VotingSubmittedPage() {
         onSessionEnded = () => {
           if (!isCancelled) handleTerminal('INVALID_SESSION');
         };
+        onVotingTerminated = (payload: VotingTerminatedPayload) => {
+          if (isCancelled) return;
+          if (
+            !payload ||
+            !activeRoundIdRef.current ||
+            payload.roundId !== activeRoundIdRef.current
+          ) {
+            return;
+          }
+          if (payload.reason === 'ELIGIBILITY_LOST') {
+            if (roomCode) {
+              clearBallotDraft(roomCode);
+            }
+            setErrorState({ kind: 'late-joiner', errorCode: payload.reason });
+          } else {
+            handleTerminal(payload.reason);
+          }
+        };
 
         // Terminal socket events: immediately clear draft and transition to terminal view (BR-18, FR-34)
         socket.on('room:closed', onRoomClosed);
         socket.on('room:expired', onRoomExpired);
         socket.on('session:ended', onSessionEnded);
+        socket.on('voting:terminated', onVotingTerminated);
 
         if (!socket.connected) {
           socket.connect();
@@ -200,6 +242,7 @@ export function VotingSubmittedPage() {
         if (onRoomClosed) socket.off('room:closed', onRoomClosed);
         if (onRoomExpired) socket.off('room:expired', onRoomExpired);
         if (onSessionEnded) socket.off('session:ended', onSessionEnded);
+        if (onVotingTerminated) socket.off('voting:terminated', onVotingTerminated);
       }
       if (!transport && socket) {
         socket.disconnect();
@@ -207,7 +250,8 @@ export function VotingSubmittedPage() {
     };
   }, [roomCode, session, navigate, handleTerminal, retryCount, transport]);
 
-  if (!roomCode || !session) return null;
+  const activeSession = (roomCode ? getSession(roomCode) : null) ?? session;
+  if (!roomCode || !activeSession) return null;
 
   if (errorState) {
     return (
@@ -216,7 +260,11 @@ export function VotingSubmittedPage() {
         roomCode={roomCode}
         errorCode={errorState.errorCode}
         onRetry={() => {
+          const freshSession = roomCode ? getSession(roomCode) : null;
+          setSession(freshSession);
           setLoading(true);
+          setHasSubmitted(false);
+          hasSubmittedRef.current = false;
           setErrorState(null);
           setRetryCount((c) => c + 1);
         }}
@@ -225,7 +273,7 @@ export function VotingSubmittedPage() {
     );
   }
 
-  if (loading) {
+  if (loading || !hasSubmitted) {
     return (
       <div
         data-testid="voting-submitted-loading"
@@ -239,7 +287,7 @@ export function VotingSubmittedPage() {
   return (
     <VotingSubmittedView
       roster={roster}
-      myParticipantId={session.participantId}
+      myParticipantId={activeSession.participantId}
       onBackToLobby={() => navigate(`/room/${roomCode}`)}
     />
   );

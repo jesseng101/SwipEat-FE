@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+// TODO (T09/T10 / #40): Resolve schema/version/phase alignment for the persisted ballot draft
+// shape after a shared route/data-layer decision is established across voting flows.
 export const BALLOT_DRAFT_SCHEMA_VERSION = 1;
 
 export const ballotActionSchema = z.enum(['LIKE', 'PASS']);
@@ -157,10 +159,11 @@ export function clearBallotDraft(target: BallotDraftScope | string): void {
   try {
     if (typeof target === 'string') {
       const roomUpper = target.trim().toUpperCase();
+      const roomDraftPattern = new RegExp(`^${ROOM_PREFIX}(v\\d+:)?${roomUpper}:`);
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && key.includes(`:${roomUpper}:`)) {
+        if (key && roomDraftPattern.test(key)) {
           keysToRemove.push(key);
         }
       }

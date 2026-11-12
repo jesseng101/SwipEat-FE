@@ -1,5 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
@@ -268,19 +268,19 @@ describe('VotingSubmittedPage', () => {
     expect(screen.getByText('Unable to Load Places')).toBeInTheDocument();
   });
 
-  it('handles first refresh in later Epic phase: 409 ROUND_NOT_READY preserves waiting view without false failure or pending claim', async () => {
-    // Initial load returns 409 ROUND_NOT_READY when page is refreshed in a later phase
+  it('direct navigation before voting is ready: 409 ROUND_NOT_READY on initial fetch redirects to Lobby and never renders submitted view or subscribes', async () => {
     vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValue(
       new ApiError('ROUND_NOT_READY', 'Deck not ready for status query', 409),
     );
 
     renderPage();
 
-    // Must show truthful waiting view, avoiding false "Submission Failed" or redirect to Lobby as pending
-    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+    // Must redirect to Lobby and fail closed: must not claim submitted or subscribe as voter
+    expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
-    expect(screen.queryByText('Submission Failed')).not.toBeInTheDocument();
-    expect(screen.queryByText('Lobby Page')).not.toBeInTheDocument();
+    expect(mockTransport.socketFor).not.toHaveBeenCalled();
+    expect(mockSocket.connect).not.toHaveBeenCalled();
   });
 
   it('preserves truthful waiting transition when GET /voting/status returns 409 ROUND_NOT_READY after submission', async () => {
@@ -380,6 +380,180 @@ describe('VotingSubmittedPage', () => {
     expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
   });
 
+  it('handles voting:terminated with ELIGIBILITY_LOST: clears ballot draft and transitions to late-joiner error view', async () => {
+    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
+    const initialStatus = createStatusFixture();
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
+
+    renderPage();
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+
+    // Socket emits voting:terminated for matching active round with ELIGIBILITY_LOST
+    socketListeners['voting:terminated']?.forEach((cb) =>
+      cb({ roundId: 'round-1', reason: 'ELIGIBILITY_LOST' }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('voting-error-state')).toBeInTheDocument();
+    });
+
+    expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
+    expect(screen.getByText('Round in Progress')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
+  });
+
+  it('handles voting:terminated with ROUND_CANCELLED: clears ballot draft and transitions to terminal error view', async () => {
+    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
+    const initialStatus = createStatusFixture();
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
+
+    renderPage();
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+
+    // Socket emits voting:terminated for matching active round with ROUND_CANCELLED
+    socketListeners['voting:terminated']?.forEach((cb) =>
+      cb({ roundId: 'round-1', reason: 'ROUND_CANCELLED' }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('voting-error-state')).toBeInTheDocument();
+    });
+
+    expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
+    expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
+  });
+
+  it('handles voting:terminated with ROUND_ADVANCED: clears ballot draft and transitions to terminal error view', async () => {
+    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
+    const initialStatus = createStatusFixture();
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
+
+    renderPage();
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+
+    // Socket emits voting:terminated for matching active round with ROUND_ADVANCED
+    socketListeners['voting:terminated']?.forEach((cb) =>
+      cb({ roundId: 'round-1', reason: 'ROUND_ADVANCED' }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('voting-error-state')).toBeInTheDocument();
+    });
+
+    expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
+    expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
+  });
+
+  it('ignores voting:terminated payload targeting a different round', async () => {
+    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
+    const initialStatus = createStatusFixture();
+
+    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
+
+    renderPage();
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+
+    // Socket emits voting:terminated for a DIFFERENT round (round-2)
+    socketListeners['voting:terminated']?.forEach((cb) =>
+      cb({ roundId: 'round-2', reason: 'ROUND_CANCELLED' }),
+    );
+
+    // Mismatched round must be ignored: no draft cleared, submitted view retained
+    expect(clearDraftSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
+  });
+
+  it('keys/resets page by roomCode so stale session credentials cannot be reused across rooms', async () => {
+    const initialStatus = createStatusFixture();
+    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
+
+    saveSession('EF34GH', {
+      participantId: '00000000-0000-4000-8000-000000000002',
+      participantToken: 'token_ef34',
+    });
+
+    let navigateFn: (to: string) => void = () => {};
+
+    function NavigationHelper() {
+      const nav = useNavigate();
+      navigateFn = nav;
+      return null;
+    }
+
+    render(
+      <MemoryRouter initialEntries={[`/room/${roomCode}/voting/submitted`]}>
+        <RoomTransportContext.Provider value={mockTransport}>
+          <NavigationHelper />
+          <Routes>
+            <Route path="/room/:roomCode/voting/submitted" element={<VotingSubmittedPage />} />
+            <Route path="/room/:roomCode" element={<div>Lobby Page</div>} />
+            <Route path="/" element={<div>Home Page</div>} />
+          </Routes>
+        </RoomTransportContext.Provider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(getStatusSpy).toHaveBeenCalledWith('AB12CD', 'token_123');
+
+    // Transition to room EF34GH
+    act(() => {
+      navigateFn('/room/EF34GH/voting/submitted');
+    });
+
+    await waitFor(() => {
+      expect(getStatusSpy).toHaveBeenCalledWith('EF34GH', 'token_ef34');
+    });
+
+    // Transition to a room without stored session credentials redirects to home
+    act(() => {
+      navigateFn('/room/NO_SESSION/voting/submitted');
+    });
+
+    expect(await screen.findByText('Home Page')).toBeInTheDocument();
+  });
+
+  it('re-reads storage session on Retry so replacement tokens are used', async () => {
+    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValueOnce(
+      new ApiError('INTERNAL_ERROR', 'Temporary glitch', 500),
+    );
+
+    renderPage();
+
+    expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
+    expect(getStatusSpy).toHaveBeenCalledWith(roomCode, myToken);
+
+    // Save replacement token to storage
+    const replacementToken = 'token_replacement_789';
+    saveSession(roomCode, {
+      participantId: myParticipantId,
+      participantToken: replacementToken,
+    });
+
+    // Next fetch succeeds
+    getStatusSpy.mockResolvedValue(createStatusFixture());
+
+    // Click retry
+    const retryBtn = screen.getByTestId('voting-retry-button');
+    act(() => {
+      retryBtn.click();
+    });
+
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(getStatusSpy).toHaveBeenCalledWith(roomCode, replacementToken);
+    expect(mockTransport.socketFor).toHaveBeenCalledWith(replacementToken);
+  });
+
   it('unmounts cleanly and removes socket listeners without disconnecting shared transport', async () => {
     const initialStatus = createStatusFixture();
 
@@ -394,6 +568,7 @@ describe('VotingSubmittedPage', () => {
     expect(mockSocket.off).toHaveBeenCalledWith('room:closed', expect.any(Function));
     expect(mockSocket.off).toHaveBeenCalledWith('room:expired', expect.any(Function));
     expect(mockSocket.off).toHaveBeenCalledWith('session:ended', expect.any(Function));
+    expect(mockSocket.off).toHaveBeenCalledWith('voting:terminated', expect.any(Function));
 
     // Shared transport socket is NOT disconnected by individual page unmount
     expect(mockSocket.disconnect).not.toHaveBeenCalled();
