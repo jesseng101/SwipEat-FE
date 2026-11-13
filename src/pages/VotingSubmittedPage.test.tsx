@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import * as votingApi from '../api/voting';
 import type { ParticipantVoteStatusDto, VotingStatusDto } from '../api/types';
-import * as ballotDraftLib from '../lib/ballot-draft';
+import * as voteDraftLib from '../lib/vote-draft';
 import { RoomTransportContext } from '../lib/room-transport';
 import * as sessionLib from '../lib/session';
 import { saveSession } from '../lib/session';
@@ -361,7 +361,7 @@ describe('VotingSubmittedPage', () => {
   });
 
   it('handles room:closed socket event by clearing draft and transitioning to terminal error state (BR-18, FR-34)', async () => {
-    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
+    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     const initialStatus = createStatusFixture();
 
     vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
@@ -377,12 +377,12 @@ describe('VotingSubmittedPage', () => {
       expect(screen.getByTestId('voting-error-state')).toBeInTheDocument();
     });
 
-    expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
+    expect(clearDraftSpy).toHaveBeenCalledWith(myParticipantId);
     expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
   });
 
   it('handles voting:terminated with ELIGIBILITY_LOST: clears ballot draft and transitions to distinct eligibility-lost error view', async () => {
-    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
+    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     const initialStatus = createStatusFixture();
 
     vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
@@ -400,7 +400,7 @@ describe('VotingSubmittedPage', () => {
       expect(screen.getByTestId('voting-error-state')).toBeInTheDocument();
     });
 
-    expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
+    expect(clearDraftSpy).toHaveBeenCalledWith(myParticipantId);
     expect(screen.getByText('Voting Eligibility Ended')).toBeInTheDocument();
     expect(
       screen.getByText('You are no longer eligible to participate in this voting round.'),
@@ -410,7 +410,7 @@ describe('VotingSubmittedPage', () => {
   });
 
   it('handles voting:terminated with ROUND_CANCELLED: clears ballot draft and navigates to Lobby without showing error state', async () => {
-    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
+    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     const initialStatus = createStatusFixture();
 
     vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
@@ -426,13 +426,13 @@ describe('VotingSubmittedPage', () => {
 
     // Navigates directly to Lobby, clears draft, and does NOT render error state
     expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
-    expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
+    expect(clearDraftSpy).toHaveBeenCalledWith(myParticipantId);
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
   it('handles voting:terminated with ROUND_ADVANCED: clears local draft (VE-22, BR-24, FR-35) while preserving accepted Submitted/Waiting view without error', async () => {
-    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
+    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     const initialStatus = createStatusFixture();
 
     vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
@@ -447,14 +447,14 @@ describe('VotingSubmittedPage', () => {
     );
 
     // Per BA VE-22, BR-24, and FR-35: device-local draft is erased on round change.
-    expect(clearDraftSpy).toHaveBeenCalledWith(roomCode);
+    expect(clearDraftSpy).toHaveBeenCalledWith(myParticipantId);
     // Server-accepted ballot remains immutable and accepted (BR-14, BR-18): UI keeps Submitted/Waiting view, no error state or lobby redirect
     expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
   });
 
   it('ignores voting:terminated payload targeting a different round', async () => {
-    const clearDraftSpy = vi.spyOn(ballotDraftLib, 'clearBallotDraft');
+    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     const initialStatus = createStatusFixture();
 
     vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);

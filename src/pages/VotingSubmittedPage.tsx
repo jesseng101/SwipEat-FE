@@ -6,7 +6,7 @@ import { getVotingStatus } from '../api/voting';
 import type { ParticipantVoteStatusDto, VotingTerminatedPayload } from '../api/types';
 import { VotingErrorState, type VotingErrorKind } from '../components/VotingErrorState';
 import { VotingSubmittedView } from '../components/VotingSubmittedView';
-import { clearBallotDraft } from '../lib/ballot-draft';
+import { clearVoteDrafts } from '../lib/vote-draft';
 import { useRoomTransport } from '../lib/room-transport';
 import { getSession } from '../lib/session';
 import { connectLobby, type LobbySocket } from '../lib/socket';
@@ -42,14 +42,17 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
   const hasSubmittedRef = useRef(false);
   const activeRoundIdRef = useRef<string | null>(null);
 
+  const participantId = session?.participantId;
+  const clearDraft = useCallback(() => {
+    if (participantId) clearVoteDrafts(participantId);
+  }, [participantId]);
+
   const handleTerminal = useCallback(
     (code: string) => {
-      if (roomCode) {
-        clearBallotDraft(roomCode);
-      }
+      clearDraft();
       setErrorState({ kind: 'terminal', errorCode: code });
     },
-    [roomCode],
+    [clearDraft],
   );
 
   useEffect(() => {
@@ -89,9 +92,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
 
         // Eligibility errors (terminal for this participant in this round):
         if (err.code === 'NOT_A_PARTICIPANT' || err.code === 'NOT_ROUND_PARTICIPANT') {
-          if (roomCode) {
-            clearBallotDraft(roomCode);
-          }
+          clearDraft();
           setErrorState({ kind: 'late-joiner', errorCode: err.code });
           return;
         }
@@ -206,9 +207,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
           }
 
           if (payload.reason === 'ROUND_CANCELLED') {
-            if (roomCode) {
-              clearBallotDraft(roomCode);
-            }
+            clearDraft();
             navigate(`/room/${roomCode}`, { replace: true });
             return;
           }
@@ -217,16 +216,12 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
             // Accepted ballots remain accepted on the server (BR-14, BR-18). Keep the Submitted/Waiting view
             // (until Epic 4 routing exists); do not display an error or redirect.
             // Per BA VE-22, BR-24, and FR-35, erase device-local draft and temporary vote content on round change.
-            if (roomCode) {
-              clearBallotDraft(roomCode);
-            }
+            clearDraft();
             return;
           }
 
           if (payload.reason === 'ELIGIBILITY_LOST') {
-            if (roomCode) {
-              clearBallotDraft(roomCode);
-            }
+            clearDraft();
             setErrorState({ kind: 'eligibility-lost', errorCode: payload.reason });
             return;
           }
@@ -261,7 +256,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
         socket.disconnect();
       }
     };
-  }, [roomCode, session, navigate, handleTerminal, retryCount, transport]);
+  }, [roomCode, session, navigate, handleTerminal, clearDraft, retryCount, transport]);
 
   if (!roomCode || !session) return null;
 
