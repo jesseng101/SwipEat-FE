@@ -400,3 +400,5 @@ export interface LocalVoteDraft {
   superLikePlaceId: string | null;
   updatedAt: string;
 }
+
+export type VoteStatusChangedPayload = VotingStatusDto;
