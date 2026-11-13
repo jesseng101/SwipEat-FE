@@ -1223,9 +1223,9 @@ must be reset along with `mockVotingStore.reset()` for a clean fixture run.
   `/room/:roomCode/vote` route when rebasing. Reuse a single shared price-level
   validator once #32's `priceLevelSchema` is reconciled; do not keep competing enums.
 - T10 uses the contract section 6 `LocalVoteDraft` (`schemaVersion`,
-  `choices: Record<string, BallotDecision>`, and scoped participant/round/deck identity). The provisional
-  `ballot-draft.ts` in #33 is not the shared persistence implementation; T10 must
-  replace/align it rather than introduce an additional persisted shape.
+  `choices: Record<string, BallotDecision>`, and scoped participant/round/deck identity). `src/lib/vote-draft.ts`
+  is the only persisted draft implementation; the provisional `ballot-draft.ts` from #33 was removed
+  and the Submitted screen clears drafts through `clearVoteDrafts`.
 - Recovery applies the timestamped `/voting/status` roster with entry atomically.
   A newer socket roster cannot be replaced by an older REST snapshot or an
   untimestamped entry. Equal timestamps still have the BE-documented membership

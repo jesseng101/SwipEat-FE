@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LocalVoteDraft } from '../api/types';
 import {
+  clearVoteDrafts,
   createVoteDraft,
   deleteVoteDraft,
   draftToVotingState,
@@ -282,6 +283,25 @@ describe('sweeping other drafts (shared-browser privacy)', () => {
 
   it('returns 0 when there is nothing to sweep', () => {
     expect(sweepVoteDrafts({ participantId: P, roundId: R })).toBe(0);
+  });
+});
+
+describe('clearing drafts of one participant (terminal paths)', () => {
+  it('removes every draft of that participant in any round and keeps the rest', () => {
+    saveVoteDraft(swipeDraft());
+    saveVoteDraft(swipeDraft({ roundId: '44444444-4444-4444-8444-444444444444' }));
+    const other = swipeDraft({ participantId: '55555555-5555-4555-8555-555555555555' });
+    saveVoteDraft(other);
+    localStorage.setItem('other', 'keep');
+
+    expect(clearVoteDrafts(P)).toBe(2);
+    expect(stored()).toBeNull();
+    expect(localStorage.getItem(voteDraftKey(other.participantId, other.roundId))).not.toBeNull();
+    expect(localStorage.getItem('other')).toBe('keep');
+  });
+
+  it('returns 0 when there is nothing to clear', () => {
+    expect(clearVoteDrafts(P)).toBe(0);
   });
 });
 

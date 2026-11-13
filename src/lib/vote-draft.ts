@@ -222,3 +222,24 @@ export function draftToVotingState(draft: LocalVoteDraft): {
     phase: draft.phase,
   };
 }
+
+/**
+ * Terminal/eligibility paths (BR-18, FR-34): remove every saved vote draft of this participant
+ * from this browser, whatever the round. Returns how many were removed.
+ */
+export function clearVoteDrafts(participantId: string): number {
+  const storage = getStorage();
+  if (!storage) return 0;
+  const prefix = `${VOTE_DRAFT_PREFIX}${participantId}:`;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key !== null && key.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) storage.removeItem(key);
+    return keys.length;
+  } catch {
+    return 0;
+  }
+}
