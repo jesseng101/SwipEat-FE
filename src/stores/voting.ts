@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { mergeVoteRosters } from '../lib/vote-roster';
 import { isTransientVotingError, votingErrorState } from '../lib/voting-errors';
 import type {
   AcceptedBallotDto,
@@ -81,16 +82,6 @@ const empty = {
   reconnecting: false,
   readOnly: false,
 };
-/** Server acceptance is absorbing, including equal-timestamp / delayed PENDING snapshots. */
-function mergeRoster(old: VotingStatusDto['roster'], next: VotingStatusDto['roster']) {
-  const submitted = new Set(
-    old.filter((p) => p.status === 'SUBMITTED').map((p) => p.participantId),
-  );
-  // Membership/Host labels come from the new snapshot, never resurrect removed rows.
-  return next.map((p) =>
-    submitted.has(p.participantId) ? { ...p, status: 'SUBMITTED' as const } : { ...p },
-  );
-}
 export function createVotingStore() {
   return create<VotingState>((set, get) => ({
     ...empty,
@@ -134,7 +125,7 @@ export function createVotingStore() {
       let roster = stale
         ? current.roster
         : sameDeck
-          ? mergeRoster(current.roster, snapshot?.roster ?? entry.roster)
+          ? mergeVoteRosters(current.roster, snapshot?.roster ?? entry.roster)
           : (snapshot?.roster ?? entry.roster);
       const mine = roster.find((p) => p.participantId === scope.participantId);
       const submitted = locked || mine?.status === 'SUBMITTED';
@@ -176,7 +167,7 @@ export function createVotingStore() {
           Date.parse(snapshot.updatedAt) < Date.parse(current.updatedAt))
       )
         return;
-      const roster = mergeRoster(current.roster, snapshot.roster);
+      const roster = mergeVoteRosters(current.roster, snapshot.roster);
       const mine = roster.find((p) => p.participantId === scope.participantId);
       set({ roster, entry: { ...current.entry!, roster }, updatedAt: snapshot.updatedAt });
       if (mine?.status === 'SUBMITTED') get().accept(scope);

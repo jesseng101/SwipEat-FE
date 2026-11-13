@@ -1213,12 +1213,12 @@ must be reset along with `mockVotingStore.reset()` for a clean fixture run.
   as-is: consumers must use `roundId`/`me` on entry and the full timestamped status
   object (`{roundId, roster, updatedAt}`), not an array. Rebase their implementations
   and fixtures onto the shared contract rather than copying older validators.
-- `watchVoting` is the one route-level observer. The Zustand store alone owns
-  roster ordering, absorbing Submitted status and membership. T15's presentational
-  `VoteStatusPanel` should receive `roster` from the store. Do not merge a second
-  `watchVoteStatus` observer or `mergeVoteRosters` implementation alongside it.
-  T14's submitted screen should use the same route observer/store, not its own
-  status fetch/socket lifecycle. Reconcile those overlapping files on their PRs.
+- `watchVoting` is the route-level observer for the voting page, and `src/lib/vote-roster.ts`
+  (`mergeVoteRosters`) is the only roster merge rule: the store and `watchVoteStatus` both
+  use it, so membership/order come from the newest snapshot and Submitted is absorbing.
+  `VotingPage` renders T15's `VoteStatusPanel` from the store roster. Still to do in T13:
+  move T14's submitted screen onto `watchVoting`/the store and delete `watchVoteStatus`
+  (`vote-status-realtime.ts`), so there is one status fetch/socket lifecycle.
   The Submitted/Waiting screen (T14) lives under the canonical voting route at
   `/room/:roomCode/vote/submitted`. Reuse a single shared price-level
   validator once #32's `priceLevelSchema` is reconciled; do not keep competing enums.
