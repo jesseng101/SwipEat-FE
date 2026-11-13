@@ -1219,8 +1219,8 @@ must be reset along with `mockVotingStore.reset()` for a clean fixture run.
   `watchVoteStatus` observer or `mergeVoteRosters` implementation alongside it.
   T14's submitted screen should use the same route observer/store, not its own
   status fetch/socket lifecycle. Reconcile those overlapping files on their PRs.
-  Align #33's older `/voting` and `/voting/submitted` links with the canonical
-  `/room/:roomCode/vote` route when rebasing. Reuse a single shared price-level
+  The Submitted/Waiting screen (T14) lives under the canonical voting route at
+  `/room/:roomCode/vote/submitted`. Reuse a single shared price-level
   validator once #32's `priceLevelSchema` is reconciled; do not keep competing enums.
 - T10 uses the contract section 6 `LocalVoteDraft` (`schemaVersion`,
   `choices: Record<string, BallotDecision>`, and scoped participant/round/deck identity). The provisional

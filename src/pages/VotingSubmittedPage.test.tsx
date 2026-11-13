@@ -82,10 +82,10 @@ describe('VotingSubmittedPage', () => {
 
   const renderPage = (transport = mockTransport) => {
     return render(
-      <MemoryRouter initialEntries={[`/room/${roomCode}/voting/submitted`]}>
+      <MemoryRouter initialEntries={[`/room/${roomCode}/vote/submitted`]}>
         <RoomTransportContext.Provider value={transport}>
           <Routes>
-            <Route path="/room/:roomCode/voting/submitted" element={<VotingSubmittedPage />} />
+            <Route path="/room/:roomCode/vote/submitted" element={<VotingSubmittedPage />} />
             <Route path="/room/:roomCode" element={<div>Lobby Page</div>} />
             <Route path="/" element={<div>Home Page</div>} />
           </Routes>
@@ -492,11 +492,11 @@ describe('VotingSubmittedPage', () => {
     }
 
     render(
-      <MemoryRouter initialEntries={[`/room/${roomCode}/voting/submitted`]}>
+      <MemoryRouter initialEntries={[`/room/${roomCode}/vote/submitted`]}>
         <RoomTransportContext.Provider value={mockTransport}>
           <NavigationHelper />
           <Routes>
-            <Route path="/room/:roomCode/voting/submitted" element={<VotingSubmittedPage />} />
+            <Route path="/room/:roomCode/vote/submitted" element={<VotingSubmittedPage />} />
             <Route path="/room/:roomCode" element={<div>Lobby Page</div>} />
             <Route path="/" element={<div>Home Page</div>} />
           </Routes>
@@ -509,7 +509,7 @@ describe('VotingSubmittedPage', () => {
 
     // Transition to room EF34GH
     act(() => {
-      navigateFn('/room/EF34GH/voting/submitted');
+      navigateFn('/room/EF34GH/vote/submitted');
     });
 
     await waitFor(() => {
@@ -518,7 +518,7 @@ describe('VotingSubmittedPage', () => {
 
     // Transition to a room without stored session credentials redirects to home
     act(() => {
-      navigateFn('/room/NO_SESSION/voting/submitted');
+      navigateFn('/room/NO_SESSION/vote/submitted');
     });
 
     expect(await screen.findByText('Home Page')).toBeInTheDocument();

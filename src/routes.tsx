@@ -27,7 +27,7 @@ export const routes: RouteObject[] = [
         element: <RoomConnectionBoundary />,
         children: [
           { index: true, element: <LobbyPage /> },
-          { path: 'voting/submitted', element: <VotingSubmittedPage /> },
+          { path: 'vote/submitted', element: <VotingSubmittedPage /> },
           { path: 'vote', element: <VotingPage /> },
           {
             element: <ContextBoundary />,
