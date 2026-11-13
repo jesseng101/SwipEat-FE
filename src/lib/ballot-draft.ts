@@ -174,7 +174,12 @@ export function clearBallotDraft(target: BallotDraftScope | string): void {
         let candidateRoom = '';
         const firstPart = parts[0];
         const secondPart = parts[1];
-        if (firstPart && secondPart && firstPart.startsWith('v') && /^\d+$/.test(firstPart.slice(1))) {
+        if (
+          firstPart &&
+          secondPart &&
+          firstPart.startsWith('v') &&
+          /^\d+$/.test(firstPart.slice(1))
+        ) {
           candidateRoom = secondPart;
         } else if (firstPart) {
           candidateRoom = firstPart;

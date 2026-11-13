@@ -110,12 +110,21 @@ function PlaceDetailsDialogModal({
       }}
       onClick={(e) => {
         if (e.target === dialogRef.current) {
-          onClose();
+          const rect = dialogRef.current.getBoundingClientRect();
+          const hasBoundingBox = rect.width > 0 || rect.height > 0;
+          const isOutside =
+            e.clientX < rect.left ||
+            e.clientX > rect.right ||
+            e.clientY < rect.top ||
+            e.clientY > rect.bottom;
+          if (!hasBoundingBox || isOutside) {
+            onClose();
+          }
         }
       }}
-      className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-3xl border border-line bg-surface p-6 text-ink shadow-2xl backdrop:bg-black/40"
+      className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-3xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/40"
     >
-      <div className="flex flex-col gap-5">
+      <div data-testid="place-details-content" className="flex flex-col gap-5 p-6">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
           <div className="min-w-0">

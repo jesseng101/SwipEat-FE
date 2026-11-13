@@ -3,19 +3,16 @@ import type { Socket } from 'socket.io-client';
 import type {
   ApiErrorResponse,
   ContextServerToClientEvents,
+  VotingServerToClientEvents,
   LobbyStateDto,
-  VotingStatusDto,
-  VotingTerminatedPayload,
 } from '../api/types';
 import { env } from '../config/env';
 
-interface ServerEvents extends ContextServerToClientEvents {
+interface ServerEvents extends ContextServerToClientEvents, VotingServerToClientEvents {
   'lobby:state': (state: LobbyStateDto) => void;
   'session:ended': (payload: { reason: 'LEFT' }) => void;
   'room:closed': (payload: { roomCode: string }) => void;
   'room:expired': (payload: { roomCode: string }) => void;
-  'vote:status-changed': (payload: VotingStatusDto) => void;
-  'voting:terminated': (payload: VotingTerminatedPayload) => void;
 }
 interface ClientEvents {
   'lobby:sync': (

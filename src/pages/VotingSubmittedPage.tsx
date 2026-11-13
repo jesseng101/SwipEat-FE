@@ -10,7 +10,7 @@ import { clearBallotDraft } from '../lib/ballot-draft';
 import { useRoomTransport } from '../lib/room-transport';
 import { getSession } from '../lib/session';
 import { connectLobby, type LobbySocket } from '../lib/socket';
-import { watchVoteStatus } from '../lib/voting-realtime';
+import { watchVoteStatus } from '../lib/vote-status-realtime';
 
 // TODO (T09/T10 / #40): Resolve schema/version/phase alignment for the persisted ballot draft
 // shape and voting routes after a shared route/data-layer decision.
@@ -172,9 +172,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
           skipInitialConnect: false,
           onRoster: (updatedRoster) => {
             if (isCancelled) return;
-            const myStatus = updatedRoster.find(
-              (p) => p.participantId === session!.participantId,
-            );
+            const myStatus = updatedRoster.find((p) => p.participantId === session!.participantId);
             if (myStatus?.status !== 'SUBMITTED') {
               // TODO (T09): Route non-submitted users to the Swipe/Review route when T09 provides it;
               // current Lobby fallback is acceptable meanwhile.

@@ -1,225 +1,190 @@
-import { describe, expect, it } from 'vitest';
-
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { http, HttpResponse } from 'msw';
+import { env } from '../config/env';
+import { server } from '../mocks/server';
+import { acceptedBallot, ballotBody, votingEntry, votingStatus } from '../test/voting-fixtures';
 import {
-  participantVoteStatusSchema,
-  votingEntrySchema,
-  votingPlaceSnapshotSchema,
-  votingRosterSchema,
-  votingStatusSchema,
+  BallotConflictError,
+  getMyBallot,
+  getVoting,
+  getVotingEntry,
+  getVotingStatus,
+  submitBallot,
 } from './voting';
+import {
+  acceptedBallotSchema,
+  myBallotSchema,
+  votingEntrySchema,
+  votingStatusSchema,
+} from './voting-schemas';
 
-describe('voting API schemas (Epic 3 Contract Alignment)', () => {
-  it('validates a participant vote status', () => {
-    const valid = {
-      participantId: 'p-1',
-      displayName: 'Alice',
-      isHost: true,
-      status: 'SUBMITTED',
-    };
-    expect(participantVoteStatusSchema.parse(valid)).toEqual(valid);
+const base = `${env.apiUrl}/api/v1/rooms/FIVE00/voting`;
+const token = 'mock-token-FIVE00-1';
+afterEach(() => vi.useRealTimers());
+describe('T03 voting schemas and API', () => {
+  it('normalizes surrounding whitespace and keeps the existing entry API alias', async () => {
+    server.use(http.get(base, () => HttpResponse.json(votingEntry())));
+    expect(getVotingEntry).toBe(getVoting);
+    expect((await getVotingEntry(' five00 ', token)).roundId).toBe(votingEntry().roundId);
   });
-
-  it('rejects invalid vote status values', () => {
-    const invalid = {
-      participantId: 'p-1',
-      displayName: 'Alice',
-      isHost: true,
-      status: 'VOTED',
-    };
-    expect(() => participantVoteStatusSchema.parse(invalid)).toThrow();
-  });
-
-  it('validates a voting place snapshot without obsolete image or estimatedDistance', () => {
-    const valid = {
-      placeId: 'pl-1',
-      rank: 1,
-      name: 'Banh Mi Huynh Hoa',
-      photoUrl: 'https://example.com/bm.jpg',
-      menuPreview: 'Banh mi dac biet',
-      address: '26 Le Thi Rieng, D1',
-      priceLevel: 'BUDGET',
-      rating: 4.8,
-      distanceKm: 0.8,
-    };
-    expect(votingPlaceSnapshotSchema.parse(valid)).toEqual(valid);
-  });
-
-  it('requires photoUrl and distanceKm in votingPlaceSnapshotSchema', () => {
-    const missingPhoto = {
-      placeId: 'pl-1',
-      rank: 1,
-      name: 'Banh Mi',
-      menuPreview: 'Banh mi',
-      address: '26 Le Thi Rieng',
-      priceLevel: 'BUDGET',
-      rating: 4.8,
-      distanceKm: 0.8,
-    };
-    expect(() => votingPlaceSnapshotSchema.parse(missingPhoto)).toThrow();
-
-    const missingDistance = {
-      placeId: 'pl-1',
-      rank: 1,
-      name: 'Banh Mi',
-      photoUrl: 'https://example.com/bm.jpg',
-      menuPreview: 'Banh mi',
-      address: '26 Le Thi Rieng',
-      priceLevel: 'BUDGET',
-      rating: 4.8,
-    };
-    expect(() => votingPlaceSnapshotSchema.parse(missingDistance)).toThrow();
-  });
-
-  it('validates full voting entry response matching BE contract v0.2.x', () => {
-    const entry = {
-      roundId: '5e1d7c3a-0b2f-4c8e-9d61-0123456789ab',
-      deckId: 'deck-123',
-      deckVersion: 1,
-      me: {
-        participantId: 'p-1',
-      },
-      places: [
-        {
-          placeId: 'pl-1',
-          rank: 1,
-          name: 'Pho Hoa',
-          photoUrl: 'https://example.com/pho.jpg',
-          menuPreview: 'Pho Bo',
-          address: 'Pasteur, D3',
-          priceLevel: 'MODERATE',
-          rating: 4.5,
-          distanceKm: 1.5,
-        },
-      ],
-      myStatus: 'PENDING',
-      roster: [
-        {
-          participantId: 'p-1',
-          displayName: 'Host User',
-          isHost: true,
-          status: 'PENDING',
-        },
-        {
-          participantId: 'p-2',
-          displayName: 'Guest User',
-          isHost: false,
-          status: 'SUBMITTED',
-        },
-      ],
-    };
-
-    expect(votingEntrySchema.parse(entry)).toEqual(entry);
-    expect(votingRosterSchema.parse(entry.roster)).toHaveLength(2);
-  });
-
-  it('requires myStatus and deckVersion in votingEntrySchema', () => {
-    const missingMyStatus = {
-      roundId: 'round-1',
-      deckId: 'deck-123',
-      deckVersion: 1,
-      me: { participantId: 'p-1' },
-      places: [],
-      roster: [],
-    };
-    expect(() => votingEntrySchema.parse(missingMyStatus)).toThrow();
-
-    const missingDeckVersion = {
-      roundId: 'round-1',
-      deckId: 'deck-123',
-      me: { participantId: 'p-1' },
-      places: [],
-      myStatus: 'PENDING',
-      roster: [],
-    };
-    expect(() => votingEntrySchema.parse(missingDeckVersion)).toThrow();
-  });
-
-  it('validates voting status response with roundId and updatedAt', () => {
-    const statusPayload = {
-      roundId: 'round-abc',
-      roster: [
-        {
-          participantId: 'p-1',
-          displayName: 'Host User',
-          isHost: true,
-          status: 'SUBMITTED',
-        },
-      ],
-      updatedAt: '2026-11-10T14:30:00.000Z',
-    };
-
-    expect(votingStatusSchema.parse(statusPayload)).toEqual(statusPayload);
-  });
-
-  it('rejects voting status missing required roundId or updatedAt', () => {
-    const missingRoundId = {
-      roster: [],
-      updatedAt: '2026-11-10T14:30:00.000Z',
-    };
-    expect(() => votingStatusSchema.parse(missingRoundId)).toThrow();
-
-    const missingUpdatedAt = {
-      roundId: 'round-1',
-      roster: [],
-    };
-    expect(() => votingStatusSchema.parse(missingUpdatedAt)).toThrow();
-  });
-
-  it('rejects voting status with invalid ISO datetime updatedAt', () => {
-    const invalidFormats = [
-      'not-a-datetime',
-      '2026-11-99',
-      '',
-      '1234567890',
-      '2026-11-10 14:30:00',
-    ];
-
-    for (const invalidUpdatedAt of invalidFormats) {
-      expect(() =>
-        votingStatusSchema.parse({
-          roundId: 'round-1',
-          roster: [],
-          updatedAt: invalidUpdatedAt,
-        }),
-      ).toThrow();
+  it('forwards caller cancellation without AbortSignal.any and removes its listener', async () => {
+    const controller = new AbortController();
+    const remove = vi.spyOn(controller.signal, 'removeEventListener');
+    const any = vi.spyOn(AbortSignal, 'any').mockImplementation(() => {
+      throw new Error('unsupported');
+    });
+    server.use(http.get(base, () => new Promise(() => {})));
+    try {
+      const request = getVoting('FIVE00', token, controller.signal);
+      const assertion = expect(request).rejects.toMatchObject({ name: 'AbortError' });
+      controller.abort();
+      await assertion;
+      expect(any).not.toHaveBeenCalled();
+      expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+    } finally {
+      any.mockRestore();
+      remove.mockRestore();
     }
   });
-
-  it('accepts valid ISO datetime formats for updatedAt in voting status', () => {
-    const validFormats = [
-      '2026-11-10T14:30:00.000Z',
-      '2026-11-10T14:30:00Z',
-    ];
-
-    for (const validUpdatedAt of validFormats) {
-      const parsed = votingStatusSchema.parse({
-        roundId: 'round-1',
-        roster: [],
-        updatedAt: validUpdatedAt,
+  it.each([1, 12, 20])('accepts a valid immutable %i-place deck', (size) =>
+    expect(votingEntrySchema.safeParse(votingEntry(size)).success).toBe(true),
+  );
+  it.each([
+    'empty',
+    'oversized',
+    'duplicate',
+    'order',
+    'missing identity',
+    'missing null',
+    'own status',
+  ] as const)('rejects invalid entry: %s', (kind) => {
+    const entry = votingEntry();
+    if (kind === 'empty') entry.places = [];
+    if (kind === 'oversized') entry.places = votingEntry(21).places;
+    if (kind === 'duplicate') entry.places[1]!.placeId = entry.places[0]!.placeId;
+    if (kind === 'order') entry.places.reverse();
+    if (kind === 'missing identity') Reflect.deleteProperty(entry, 'me');
+    if (kind === 'missing null') Reflect.deleteProperty(entry.places[0]!, 'rating');
+    if (kind === 'own status') entry.myStatus = 'SUBMITTED';
+    expect(votingEntrySchema.safeParse(entry).success).toBe(false);
+  });
+  it('rejects duplicate public roster identities and inconsistent own ballots', () => {
+    const status = votingStatus();
+    status.roster.push(status.roster[0]!);
+    expect(votingStatusSchema.safeParse(status).success).toBe(false);
+    const ballot = acceptedBallot();
+    ballot.superLikePlaceId = 'place-1';
+    expect(acceptedBallotSchema.safeParse(ballot).success).toBe(false);
+    expect(
+      myBallotSchema.safeParse({
+        roundId: '44444444-4444-4444-8444-444444444444',
+        myStatus: 'SUBMITTED',
+        ballot: acceptedBallot(),
+      }).success,
+    ).toBe(false);
+  });
+  it('uses four authenticated endpoints and validates the accepted response', async () => {
+    const seen: string[] = [];
+    const handler = (suffix: string, result: unknown) =>
+      http.get(`${base}${suffix}`, ({ request }) => {
+        expect(request.headers.get('Authorization')).toBe(`Bearer ${token}`);
+        seen.push(new URL(request.url).pathname);
+        return HttpResponse.json(result as object);
       });
-      expect(parsed.updatedAt).toBe(validUpdatedAt);
-    }
+    server.use(
+      handler('', votingEntry()),
+      handler('/status', votingStatus()),
+      handler('/ballot/me', { roundId: votingEntry().roundId, myStatus: 'PENDING', ballot: null }),
+      http.post(`${base}/ballot`, async ({ request }) => {
+        expect(await request.json()).toEqual(ballotBody());
+        return HttpResponse.json(
+          { outcome: 'ACCEPTED', myStatus: 'SUBMITTED', ballot: acceptedBallot() },
+          { status: 201 },
+        );
+      }),
+    );
+    expect((await getVoting('five00', token)).places).toHaveLength(12);
+    expect((await getVotingStatus('FIVE00', token)).roster).toHaveLength(1);
+    expect((await getMyBallot('FIVE00', token)).myStatus).toBe('PENDING');
+    expect((await submitBallot('FIVE00', token, ballotBody())).outcome).toBe('ACCEPTED');
+    expect(seen).toHaveLength(3);
   });
-
-  it('rejects voting entry missing required roundId or me', () => {
-    const missingRoundId = {
-      deckId: 'deck-123',
-      deckVersion: 1,
-      me: { participantId: 'p-1' },
-      places: [],
-      myStatus: 'PENDING',
-      roster: [],
-    };
-    expect(() => votingEntrySchema.parse(missingRoundId)).toThrow();
-
-    const missingMe = {
-      roundId: 'round-1',
-      deckId: 'deck-123',
-      deckVersion: 1,
-      places: [],
-      myStatus: 'PENDING',
-      roster: [],
-    };
-    expect(() => votingEntrySchema.parse(missingMe)).toThrow();
+  it('retains only a schema-validated own accepted ballot from a conflict', async () => {
+    server.use(
+      http.post(`${base}/ballot`, () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: 'ALREADY_SUBMITTED_CONFLICT',
+              message: 'secret SQL',
+              acceptedBallot: acceptedBallot(),
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    await expect(submitBallot('FIVE00', token, ballotBody())).rejects.toMatchObject({
+      code: 'ALREADY_SUBMITTED_CONFLICT',
+      acceptedBallot: acceptedBallot(),
+    });
+    server.use(
+      http.post(`${base}/ballot`, () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: 'ALREADY_SUBMITTED_CONFLICT',
+              message: 'secret SQL',
+              acceptedBallot: { secret: 'unsafe' },
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    await expect(submitBallot('FIVE00', token, ballotBody())).rejects.toBeInstanceOf(
+      BallotConflictError,
+    );
+    await expect(submitBallot('FIVE00', token, ballotBody())).rejects.toMatchObject({
+      acceptedBallot: null,
+    });
+  });
+  it('rejects a successful response for a different deck', async () => {
+    server.use(
+      http.post(`${base}/ballot`, () =>
+        HttpResponse.json(
+          {
+            outcome: 'ACCEPTED',
+            myStatus: 'SUBMITTED',
+            ballot: { ...acceptedBallot(), deckVersion: 2 },
+          },
+          { status: 201 },
+        ),
+      ),
+    );
+    await expect(submitBallot('FIVE00', token, ballotBody())).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+  it('rejects invalid room/body without a network request', async () => {
+    await expect(getVoting('INVALID', token)).rejects.toMatchObject({ code: 'INVALID_ROOM_CODE' });
+    await expect(
+      submitBallot('FIVE00', token, { ...ballotBody(), deckVersion: 0 }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+  it('bounds an unacknowledged submit at 10 seconds without claiming acceptance', async () => {
+    vi.useFakeTimers();
+    server.use(
+      http.post(`${base}/ballot`, async ({ request }) => {
+        await new Promise<void>((resolve) =>
+          request.signal.addEventListener('abort', () => resolve(), { once: true }),
+        );
+        return HttpResponse.error();
+      }),
+    );
+    const result = submitBallot('FIVE00', token, ballotBody());
+    const assertion = expect(result).rejects.toMatchObject({ code: 'SUBMISSION_UNCONFIRMED' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await assertion;
   });
 });

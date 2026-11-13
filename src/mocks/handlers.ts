@@ -8,6 +8,7 @@ import {
   roomCodeSchema,
 } from '../lib/validation';
 import { contextHandlers } from './context-handlers';
+import { votingHandlers } from './voting-handlers';
 import { bearerToken, readBody, respond } from './http';
 import { MockApiError, mockRoomStore } from './room-store';
 
@@ -18,6 +19,7 @@ const api = (path: string) => `${env.apiUrl}/api/v1${path}`;
  * shaped exactly like the API contract (same fields, same error codes).
  */
 export const handlers: HttpHandler[] = [
+  ...votingHandlers,
   ...contextHandlers,
   http.get(api('/health'), () => HttpResponse.json({ status: 'ok' })),
   http.post(api('/rooms'), ({ request }) =>

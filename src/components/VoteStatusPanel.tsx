@@ -171,7 +171,7 @@ export function VoteStatusPanel({
               {isSubmitted ? (
                 <span
                   data-testid={`status-${p.participantId}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-ok-600/30 bg-green-50 px-2.5 py-1 text-xs font-bold text-ok-600"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-ok-600/30 bg-ok-600/10 px-2.5 py-1 text-xs font-bold text-ok-600"
                 >
                   <span aria-hidden="true">✓</span>
                   <span>Submitted</span>
@@ -179,7 +179,7 @@ export function VoteStatusPanel({
               ) : (
                 <span
                   data-testid={`status-${p.participantId}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-warn-700/30 bg-warn-50 px-2.5 py-1 text-xs font-bold text-warn-700"
                 >
                   <span aria-hidden="true">⏳</span>
                   <span>Pending</span>

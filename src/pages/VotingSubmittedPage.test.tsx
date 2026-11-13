@@ -48,7 +48,7 @@ describe('VotingSubmittedPage', () => {
         status: 'SUBMITTED',
       },
     ],
-    roundId = 'round-1',
+    roundId = '00000000-0000-4000-8000-000000000001',
     updatedAt = '2026-11-10T14:30:00.000Z',
   ): VotingStatusDto => ({
     roundId,
@@ -148,7 +148,7 @@ describe('VotingSubmittedPage', () => {
   it('fails closed on initial load: redirects to Lobby when participant is absent from roster', async () => {
     const rosterWithoutMe = createStatusFixture([
       {
-        participantId: 'other-participant-id',
+        participantId: '00000000-0000-4000-8000-0000000000a1',
         displayName: 'Other User',
         isHost: true,
         status: 'SUBMITTED',
@@ -175,10 +175,10 @@ describe('VotingSubmittedPage', () => {
     // Socket emits BE-shaped payload where current participant is absent
     socketListeners['vote:status-changed']?.forEach((cb) =>
       cb({
-        roundId: 'round-1',
+        roundId: '00000000-0000-4000-8000-000000000001',
         roster: [
           {
-            participantId: 'other-user',
+            participantId: '00000000-0000-4000-8000-0000000000a2',
             displayName: 'Other',
             isHost: true,
             status: 'SUBMITTED',
@@ -203,7 +203,7 @@ describe('VotingSubmittedPage', () => {
     // Socket emits a status payload with PENDING for current user; absorbing merge preserves SUBMITTED
     socketListeners['vote:status-changed']?.forEach((cb) =>
       cb({
-        roundId: 'round-1',
+        roundId: '00000000-0000-4000-8000-000000000001',
         roster: [
           {
             participantId: myParticipantId,
@@ -393,7 +393,7 @@ describe('VotingSubmittedPage', () => {
 
     // Socket emits voting:terminated for matching active round with ELIGIBILITY_LOST
     socketListeners['voting:terminated']?.forEach((cb) =>
-      cb({ roundId: 'round-1', reason: 'ELIGIBILITY_LOST' }),
+      cb({ roundId: '00000000-0000-4000-8000-000000000001', reason: 'ELIGIBILITY_LOST' }),
     );
 
     await waitFor(() => {
@@ -421,7 +421,7 @@ describe('VotingSubmittedPage', () => {
 
     // Socket emits voting:terminated for matching active round with ROUND_CANCELLED
     socketListeners['voting:terminated']?.forEach((cb) =>
-      cb({ roundId: 'round-1', reason: 'ROUND_CANCELLED' }),
+      cb({ roundId: '00000000-0000-4000-8000-000000000001', reason: 'ROUND_CANCELLED' }),
     );
 
     // Navigates directly to Lobby, clears draft, and does NOT render error state
@@ -443,7 +443,7 @@ describe('VotingSubmittedPage', () => {
 
     // Socket emits voting:terminated for matching active round with ROUND_ADVANCED
     socketListeners['voting:terminated']?.forEach((cb) =>
-      cb({ roundId: 'round-1', reason: 'ROUND_ADVANCED' }),
+      cb({ roundId: '00000000-0000-4000-8000-000000000001', reason: 'ROUND_ADVANCED' }),
     );
 
     // Per BA VE-22, BR-24, and FR-35: device-local draft is erased on round change.
@@ -465,7 +465,7 @@ describe('VotingSubmittedPage', () => {
 
     // Socket emits voting:terminated for a DIFFERENT round (round-2)
     socketListeners['voting:terminated']?.forEach((cb) =>
-      cb({ roundId: 'round-2', reason: 'ROUND_CANCELLED' }),
+      cb({ roundId: '00000000-0000-4000-8000-000000000002', reason: 'ROUND_CANCELLED' }),
     );
 
     // Mismatched round must be ignored: no draft cleared, submitted view retained
@@ -525,9 +525,9 @@ describe('VotingSubmittedPage', () => {
   });
 
   it('re-reads storage session on Retry so replacement tokens are used', async () => {
-    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValueOnce(
-      new ApiError('INTERNAL_ERROR', 'Temporary glitch', 500),
-    );
+    const getStatusSpy = vi
+      .spyOn(votingApi, 'getVotingStatus')
+      .mockRejectedValueOnce(new ApiError('INTERNAL_ERROR', 'Temporary glitch', 500));
 
     renderPage();
 
@@ -569,7 +569,7 @@ describe('VotingSubmittedPage', () => {
     act(() => {
       socketListeners['vote:status-changed']?.forEach((cb) =>
         cb({
-          roundId: 'round-1',
+          roundId: '00000000-0000-4000-8000-000000000001',
           roster: [
             {
               participantId: myParticipantId,

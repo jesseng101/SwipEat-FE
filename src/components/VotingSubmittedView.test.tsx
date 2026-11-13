@@ -60,9 +60,7 @@ describe('VotingSubmittedView (WF-03 Submitted / Waiting for Results)', () => {
       status: 'SUBMITTED',
     }));
 
-    render(
-      <VotingSubmittedView roster={allSubmittedRoster} myParticipantId="p-1" />,
-    );
+    render(<VotingSubmittedView roster={allSubmittedRoster} myParticipantId="p-1" />);
 
     const handoffStatus = screen.getByTestId('voting-handoff-status');
     expect(handoffStatus).toHaveTextContent(

@@ -317,7 +317,7 @@ export interface ContextServerToClientEvents {
   }) => void;
 }
 
-// ─── EPIC 3 – Voting & Place Snapshots (§contract v1.0) ─────────────────────
+// ─── EPIC 3 – Voting & Place Snapshots (contract v0.2.1) ─────────────────────
 
 export type VotingParticipantStatus = 'PENDING' | 'SUBMITTED';
 
@@ -344,26 +344,66 @@ export interface VotingEntryDto {
   roundId: string;
   deckId: string;
   deckVersion: number;
-  me: {
-    participantId: string;
-  };
+  me: { participantId: string };
   places: VotingPlaceSnapshotDto[];
   myStatus: VotingParticipantStatus;
   roster: ParticipantVoteStatusDto[];
 }
 
+export type BallotDecision = 'LIKE' | 'PASS';
+export interface BallotChoiceDto {
+  placeId: string;
+  decision: BallotDecision;
+}
+export interface SubmitBallotBody {
+  roundId: string;
+  deckId: string;
+  deckVersion: number;
+  choices: BallotChoiceDto[];
+  superLikePlaceId: string | null;
+  submissionIdentity?: string | null;
+}
+export interface AcceptedBallotDto extends Omit<SubmitBallotBody, 'submissionIdentity'> {
+  ballotId: string;
+  acceptedAt: string;
+}
+export interface BallotSubmissionDto {
+  outcome: 'ACCEPTED' | 'ALREADY_ACCEPTED';
+  myStatus: 'SUBMITTED';
+  ballot: AcceptedBallotDto;
+}
+export type MyBallotDto =
+  | { roundId: string; myStatus: 'PENDING'; ballot: null }
+  | { roundId: string; myStatus: 'SUBMITTED'; ballot: AcceptedBallotDto };
 export interface VotingStatusDto {
   roundId: string;
   roster: ParticipantVoteStatusDto[];
   updatedAt: string;
 }
+export type VotingTerminationReason = 'ELIGIBILITY_LOST' | 'ROUND_CANCELLED' | 'ROUND_ADVANCED';
+export interface VotingServerToClientEvents {
+  'vote:status-changed': (payload: VotingStatusDto) => void;
+  'voting:terminated': (payload: { roundId: string; reason: VotingTerminationReason }) => void;
+}
+/** Contract §6. Persistence/lease implementation belongs to T10/T11. */
+export interface LocalVoteDraft {
+  schemaVersion: 1;
+  participantId: string;
+  roomCode: string;
+  roundId: string;
+  deckId: string;
+  deckVersion: number;
+  choices: Record<string, BallotDecision>;
+  cursor: number;
+  lastAction: { placeId: string; undoable: boolean } | null;
+  phase: 'SWIPE' | 'REVIEW';
+  superLikePlaceId: string | null;
+  updatedAt: string;
+}
 
 export type VoteStatusChangedPayload = VotingStatusDto;
-
-export type VotingTerminationReason = 'ELIGIBILITY_LOST' | 'ROUND_CANCELLED' | 'ROUND_ADVANCED';
 
 export interface VotingTerminatedPayload {
   roundId: string;
   reason: VotingTerminationReason;
 }
-
