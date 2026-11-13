@@ -402,3 +402,8 @@ export interface LocalVoteDraft {
 }
 
 export type VoteStatusChangedPayload = VotingStatusDto;
+
+export interface VotingTerminatedPayload {
+  roundId: string;
+  reason: VotingTerminationReason;
+}

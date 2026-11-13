@@ -8,7 +8,7 @@ import {
   votingStatusSchema,
 } from './voting';
 
-describe('voting API schemas', () => {
+describe('voting API schemas (Epic 3 Contract Alignment)', () => {
   it('validates a participant vote status', () => {
     const valid = {
       participantId: '00000000-0000-4000-8000-000000000001',
@@ -44,6 +44,32 @@ describe('voting API schemas', () => {
     expect(votingPlaceSnapshotSchema.parse(valid)).toEqual(valid);
   });
 
+  it('requires photoUrl and distanceKm in votingPlaceSnapshotSchema', () => {
+    const missingPhoto = {
+      placeId: 'pl-1',
+      rank: 1,
+      name: 'Banh Mi',
+      menuPreview: 'Banh mi',
+      address: '26 Le Thi Rieng',
+      priceLevel: 'BUDGET',
+      rating: 4.8,
+      distanceKm: 0.8,
+    };
+    expect(() => votingPlaceSnapshotSchema.parse(missingPhoto)).toThrow();
+
+    const missingDistance = {
+      placeId: 'pl-1',
+      rank: 1,
+      name: 'Banh Mi',
+      photoUrl: 'https://example.com/bm.jpg',
+      menuPreview: 'Banh mi',
+      address: '26 Le Thi Rieng',
+      priceLevel: 'BUDGET',
+      rating: 4.8,
+    };
+    expect(() => votingPlaceSnapshotSchema.parse(missingDistance)).toThrow();
+  });
+
   it('validates full voting entry response matching BE contract v0.2.x', () => {
     const entry = {
       roundId: '5e1d7c3a-0b2f-4c8e-9d61-0123456789ab',
@@ -74,7 +100,7 @@ describe('voting API schemas', () => {
           status: 'PENDING',
         },
         {
-          participantId: '00000000-0000-4000-8000-000000000003',
+          participantId: '00000000-0000-4000-8000-000000000002',
           displayName: 'Guest User',
           isHost: false,
           status: 'SUBMITTED',
@@ -86,9 +112,31 @@ describe('voting API schemas', () => {
     expect(votingRosterSchema.parse(entry.roster)).toHaveLength(2);
   });
 
+  it('requires myStatus and deckVersion in votingEntrySchema', () => {
+    const missingMyStatus = {
+      roundId: '00000000-0000-4000-8000-000000000003',
+      deckId: '5e1d7c3a-0b2f-4c8e-9d61-0123456789cd',
+      deckVersion: 1,
+      me: { participantId: '00000000-0000-4000-8000-000000000001' },
+      places: [],
+      roster: [],
+    };
+    expect(() => votingEntrySchema.parse(missingMyStatus)).toThrow();
+
+    const missingDeckVersion = {
+      roundId: '00000000-0000-4000-8000-000000000003',
+      deckId: '5e1d7c3a-0b2f-4c8e-9d61-0123456789cd',
+      me: { participantId: '00000000-0000-4000-8000-000000000001' },
+      places: [],
+      myStatus: 'PENDING',
+      roster: [],
+    };
+    expect(() => votingEntrySchema.parse(missingDeckVersion)).toThrow();
+  });
+
   it('validates voting status response with roundId and updatedAt', () => {
     const statusPayload = {
-      roundId: '00000000-0000-4000-8000-00000000000b',
+      roundId: '00000000-0000-4000-8000-000000000004',
       roster: [
         {
           participantId: '00000000-0000-4000-8000-000000000001',
@@ -111,7 +159,7 @@ describe('voting API schemas', () => {
     expect(() => votingStatusSchema.parse(missingRoundId)).toThrow();
 
     const missingUpdatedAt = {
-      roundId: '00000000-0000-4000-8000-000000000002',
+      roundId: '00000000-0000-4000-8000-000000000003',
       roster: [],
     };
     expect(() => votingStatusSchema.parse(missingUpdatedAt)).toThrow();
@@ -129,7 +177,7 @@ describe('voting API schemas', () => {
     for (const invalidUpdatedAt of invalidFormats) {
       expect(() =>
         votingStatusSchema.parse({
-          roundId: '00000000-0000-4000-8000-000000000002',
+          roundId: '00000000-0000-4000-8000-000000000003',
           roster: [],
           updatedAt: invalidUpdatedAt,
         }),
@@ -142,7 +190,7 @@ describe('voting API schemas', () => {
 
     for (const validUpdatedAt of validFormats) {
       const parsed = votingStatusSchema.parse({
-        roundId: '00000000-0000-4000-8000-000000000002',
+        roundId: '00000000-0000-4000-8000-000000000003',
         roster: [],
         updatedAt: validUpdatedAt,
       });
@@ -162,7 +210,7 @@ describe('voting API schemas', () => {
     expect(() => votingEntrySchema.parse(missingRoundId)).toThrow();
 
     const missingMe = {
-      roundId: '00000000-0000-4000-8000-000000000002',
+      roundId: '00000000-0000-4000-8000-000000000003',
       deckId: '5e1d7c3a-0b2f-4c8e-9d61-0123456789cd',
       deckVersion: 1,
       places: [],

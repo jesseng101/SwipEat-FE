@@ -29,6 +29,7 @@ describe('getErrorMessage', () => {
       'SESSION_STORAGE_UNAVAILABLE',
       'Your browser could not save your room session. Please allow site storage and try again.',
     ],
+    ['ELIGIBILITY_LOST', 'You are no longer eligible to participate in this voting round.'],
   ])('maps %s to corrective user feedback', (code, message) => {
     expect(getErrorMessage(code)).toBe(message);
   });

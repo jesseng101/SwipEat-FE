@@ -40,6 +40,15 @@ const errorMessages = {
   GENERATION_IN_PROGRESS: 'The group’s places are being prepared. Please wait.',
   NO_MATCHING_PLACES: 'No places match the group’s mandatory constraints.',
   GENERATION_FAILED: 'Could not prepare the group’s places. Please try again.',
+  DECK_INVALID: 'The group’s places could not be loaded. No votes were recorded.',
+  NOT_ROUND_PARTICIPANT: 'A round is in progress. You will join the next one.',
+  ROUND_NOT_READY: 'The voting round is not ready yet. Please wait.',
+  VOTING_TERMINATED: 'This voting round has ended.',
+  ELIGIBILITY_LOST: 'You are no longer eligible to participate in this voting round.',
+  VOTING_TIMED_OUT:
+    'Submission timed out without server confirmation. Your choices are saved. Please check status or retry.',
+  ALREADY_SUBMITTED_CONFLICT: 'Your vote has already been submitted and recorded for this round.',
+  VOTE_CONFLICT: 'Your vote has already been submitted and recorded for this round.',
 };
 
 /** Supports server codes and local client/storage codes; unknown values get a safe fallback. */

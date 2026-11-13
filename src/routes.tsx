@@ -11,6 +11,7 @@ import { HomePage } from './pages/HomePage';
 import { JoinRoomPage } from './pages/JoinRoomPage';
 import { LobbyPage } from './pages/LobbyPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { VotingSubmittedPage } from './pages/VotingSubmittedPage';
 import { VotingPage } from './pages/VotingPage';
 
 /** Epic 1 routes. Share links are `<FRONTEND_URL>/join/<ROOMCODE>`. */
@@ -26,6 +27,7 @@ export const routes: RouteObject[] = [
         element: <RoomConnectionBoundary />,
         children: [
           { index: true, element: <LobbyPage /> },
+          { path: 'voting/submitted', element: <VotingSubmittedPage /> },
           { path: 'vote', element: <VotingPage /> },
           {
             element: <ContextBoundary />,

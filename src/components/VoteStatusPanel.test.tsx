@@ -189,9 +189,12 @@ describe('VoteStatusPanel (WF-06 Group Vote Status)', () => {
       rerender(<VoteStatusPanel roster={rosterAfterLeave} variant="inline" />);
 
       expect(
-        screen.getByText('Bao Tran left the group. 1 of 2 participants have submitted their vote.', {
-          selector: '.sr-only',
-        }),
+        screen.getByText(
+          'Bao Tran left the group. 1 of 2 participants have submitted their vote.',
+          {
+            selector: '.sr-only',
+          },
+        ),
       ).toBeInTheDocument();
     });
 
