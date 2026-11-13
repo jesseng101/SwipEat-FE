@@ -2,7 +2,7 @@ import { useEffect, useRef, useId } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { env } from '../config/env';
-import { PlaceCard } from '../components/PlaceCard';
+import { SwipeDeck } from '../components/SwipeDeck';
 import { VoteStatusPanel } from '../components/VoteStatusPanel';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { RoundLeaveControl } from '../components/RoundLeaveControl';
@@ -31,6 +31,7 @@ function VotingConnection({ code }: { code: string }) {
       phase: s.phase,
       entry: s.entry,
       cursor: s.cursor,
+      lastAction: s.lastAction,
       termination: s.termination,
       error: s.error,
       recovering: s.recovering,
@@ -121,11 +122,17 @@ function VotingConnection({ code }: { code: string }) {
           : 'Your choices stay private until you confirm your final vote.'}
       </p>
       {state.phase === 'SWIPE' && place && (
-        <PlaceCard
+        <SwipeDeck
+          // A new card is a new gesture: reset drag and details state per card.
+          key={place.placeId}
           place={place}
-          currentIndex={state.cursor}
-          totalCards={state.entry!.places.length}
+          index={state.cursor}
+          total={state.entry!.places.length}
           nextPlace={state.entry!.places[state.cursor + 1]}
+          disabled={state.recovering || state.reconnecting}
+          canUndo={Boolean(state.lastAction?.undoable)}
+          onChoose={(decision) => useVotingStore.getState().choose(place.placeId, decision)}
+          onUndo={() => useVotingStore.getState().undo()}
         />
       )}
       {/* Public-only roster (name, Host, Pending/Submitted) read from the store. */}

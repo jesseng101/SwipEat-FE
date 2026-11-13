@@ -1125,8 +1125,10 @@ status uses `{roundId, roster, updatedAt}`, and the draft key/schema follows §6
 - With `VITE_ENABLE_EPIC3_VOTING=true`, included participants enter `/room/:roomCode/vote` after Epic 2
   DECK_READY. Existing `/room/:code/deck` links also hand off there. Waiting and
   excluded participants remain in Lobby, including a Host outside the round.
-- `VotingPage` is a read-only foundation shell using Huy's T08 PlaceCard and the
-  existing Leave control. Interactive Swipe/Review/Confirm are T09/T12/T13;
+- `VotingPage` renders the interactive Swipe screen (T09, `SwipeDeck` around Huy's T08 PlaceCard)
+  and the existing Leave control: Like / Pass / Undo buttons, a horizontal swipe and Left/Right arrow
+  keys all call the store's `choose` / `undo` (one choice per card, single-step Undo, disabled
+  visibly while syncing). Review/Confirm are T12/T13 and draft persistence/ownership are T10/T11;
   Huy's T14/T15 screens/panel plug into this data layer later.
 
 ### Mock development and verification

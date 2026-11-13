@@ -3,7 +3,7 @@ vi.mock('../config/env', async (original) => {
   const actual = await original<typeof Environment>();
   return { env: { ...actual.env, enableEpic3Voting: true } };
 });
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as VotingRealtime from '../lib/voting-realtime';
@@ -172,6 +172,44 @@ describe('T03 vote route shells and Epic 2 handoff', () => {
     await screen.findByRole('heading', { name: 'Vote submitted' });
     expect(useVotingStore.getState().choices).toEqual({});
     expect((await getVoting(code, token)).myStatus).toBe('SUBMITTED');
+  });
+  it('evaluates through the on-screen controls: Like, Pass, single-step Undo, then Review', async () => {
+    await ready();
+    open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    const places = useVotingStore.getState().entry!.places;
+
+    expect(screen.getByTestId('swipe-undo')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('swipe-like'));
+    expect(screen.getByText('Card 2 of 20')).toBeInTheDocument();
+    expect(useVotingStore.getState().choices[places[0]!.placeId]).toBe('LIKE');
+
+    fireEvent.click(screen.getByTestId('swipe-undo'));
+    expect(screen.getByText('Card 1 of 20')).toBeInTheDocument();
+    expect(useVotingStore.getState().choices).toEqual({});
+    expect(screen.getByTestId('swipe-undo')).toBeDisabled();
+
+    for (const place of places) {
+      expect(screen.getByTestId('place-card')).toHaveAttribute('data-place-id', place.placeId);
+      fireEvent.click(screen.getByTestId('swipe-pass'));
+    }
+    expect(screen.getByRole('heading', { name: 'Review your choices' })).toBeInTheDocument();
+    expect(screen.queryByTestId('swipe-deck')).not.toBeInTheDocument();
+    expect(mockVotingStore.mine(code, token).myStatus).toBe('PENDING');
+  });
+  it('disables the swipe controls visibly while the round is syncing', async () => {
+    await ready();
+    open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    act(() =>
+      useVotingStore.getState().setConnection(useVotingStore.getState().scope!, true, false),
+    );
+    expect(screen.getByText('Reconnecting…')).toBeInTheDocument();
+    expect(screen.getByTestId('swipe-like')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('swipe-like'));
+    expect(useVotingStore.getState().cursor).toBe(0);
   });
   it('shows a safe invalid-deck error and does not create any choices', async () => {
     await ready();
