@@ -1,210 +1,264 @@
-import { getVotingStatus, votingStatusSchema } from '../api/voting';
-import type { ParticipantVoteStatusDto, VotingStatusDto } from '../api/types';
+import { ApiError } from '../api/client';
+import { getVoting, getVotingStatus } from '../api/voting';
+import { votingStatusSchema, votingTerminatedSchema } from '../api/voting-schemas';
+import { getLobby } from '../api/rooms';
+import { env } from '../config/env';
+import { useVotingStore, type VotingStore } from '../stores/voting';
+import { clearSession, getSession, type StoredSession } from './session';
 import type { LobbySocket } from './socket';
+import { votingErrorState } from './voting-errors';
 
-export interface WatchVoteStatusOptions {
-  socket: LobbySocket;
+interface Options {
+  scopeId?: string;
   roomCode: string;
-  token: string;
-  roundId?: string;
-  onRoster: (roster: ParticipantVoteStatusDto[]) => void;
-  onError?: (error: unknown) => void;
-  reconcileOnConnect?: boolean;
-  skipInitialConnect?: boolean;
-  /**
-   * Authoritative initial voting status {roundId, roster, updatedAt} used to seed ordering state.
-   * Delayed socket events or reconnect fetches older than this baseline are discarded.
-   */
-  initial?: VotingStatusDto;
+  session: StoredSession;
+  store?: VotingStore;
+  useMock?: boolean;
+  socket?: LobbySocket;
+  onWaiting?: () => void;
+  onSessionEnded?: () => void;
 }
-
-/**
- * Mutable state tracked by vote status subscription and shared acceptance logic.
- */
-export interface VoteStatusState {
-  currentRoundId: string | null;
-  latestUpdatedAt: string | null;
-  currentRoster: ParticipantVoteStatusDto[] | null;
-}
-
-/**
- * Merges current and incoming rosters with monotonic absorbing SUBMITTED status (contract §4.2):
- * Once a participant is observed as SUBMITTED in this round, they remain SUBMITTED.
- * A delayed or equal-timestamp payload carrying PENDING can never revert an accepted vote.
- */
-export function mergeVoteRosters(
-  current: ParticipantVoteStatusDto[] | null,
-  incoming: ParticipantVoteStatusDto[],
-): ParticipantVoteStatusDto[] {
-  if (!current) return incoming;
-  const currentStatusMap = new Map(current.map((p) => [p.participantId, p.status]));
-  return incoming.map((p) => {
-    const prevStatus = currentStatusMap.get(p.participantId);
-    if (prevStatus === 'SUBMITTED' && p.status === 'PENDING') {
-      return { ...p, status: 'SUBMITTED' as const };
-    }
-    return p;
-  });
-}
-
-/**
- * Shared acceptance logic for incoming socket event or REST reconciliation response:
- * 1. Discard if different roundId (or adopt roundId if null).
- * 2. Discard if strictly older updatedAt timestamp (guaranteed valid ISO datetime by schema).
- * 3. Merge status monotonically so SUBMITTED never regresses to PENDING.
- * Updates state and returns merged roster if accepted, or null if rejected.
- */
-export function acceptVoteStatus(
-  state: VoteStatusState,
-  incoming: VotingStatusDto,
-): ParticipantVoteStatusDto[] | null {
-  // 1. Discard payloads for a different roundId
-  if (state.currentRoundId === null) {
-    state.currentRoundId = incoming.roundId;
-  } else if (incoming.roundId !== state.currentRoundId) {
-    return null;
-  }
-
-  // 2. Discard strictly older updatedAt
-  const incomingTime = new Date(incoming.updatedAt).getTime();
-  if (state.latestUpdatedAt !== null) {
-    const latestTime = new Date(state.latestUpdatedAt).getTime();
-    if (incomingTime < latestTime) {
-      return null;
-    }
-  }
-
-  // 3. For equal or newer timestamps: merge roster status monotonically
-  const merged = mergeVoteRosters(state.currentRoster, incoming.roster);
-  state.currentRoster = merged;
-
-  if (state.latestUpdatedAt === null || incomingTime > new Date(state.latestUpdatedAt).getTime()) {
-    state.latestUpdatedAt = incoming.updatedAt;
-  }
-
-  return merged;
-}
-
-/**
- * T15: Subscribes to real-time vote:status-changed socket events and performs
- * full roster reconciliation on reconnect/refresh with timestamp ordering,
- * roundId filtering, and monotonic absorbing status guards (BR-19, FR-27, VE-18, Contract §4.2, §5.1).
- */
-export function watchVoteStatus({
-  socket,
+/** One scoped observer; events are hints, REST verifies entry/eligibility on recovery. */
+export function watchVoting({
+  scopeId,
   roomCode,
-  token,
-  roundId,
-  onRoster,
-  onError,
-  reconcileOnConnect = true,
-  skipInitialConnect = true,
-  initial,
-}: WatchVoteStatusOptions): () => void {
-  const state: VoteStatusState = {
-    currentRoundId: roundId ?? null,
-    latestUpdatedAt: null,
-    currentRoster: null,
-  };
-
-  if (initial) {
-    const parsedInitial = votingStatusSchema.safeParse(initial);
-    if (parsedInitial.success) {
-      state.currentRoundId = roundId ?? parsedInitial.data.roundId;
-      state.latestUpdatedAt = parsedInitial.data.updatedAt;
-      state.currentRoster = [...parsedInitial.data.roster];
-    } else {
-      // Review finding 2: If initial fails validation, do not use any field from it.
-      // Report validation failure via onError without starting from initial.roundId.
-      onError?.(parsedInitial.error);
+  session,
+  store = useVotingStore,
+  useMock = env.useMock,
+  socket,
+  onWaiting,
+  onSessionEnded,
+}: Options) {
+  const scope = { id: scopeId, roomCode, participantId: session.participantId };
+  store.getState().activate(scope);
+  let stopped = false,
+    revision = 0,
+    controller: AbortController | undefined;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  let expiresAt: number | undefined;
+  let lastSyncedAt: number | undefined;
+  const own = () => !stopped && store.getState().scope === scope;
+  function valid() {
+    if (!own()) return false;
+    const current = getSession(roomCode);
+    if (
+      current?.participantId === session.participantId &&
+      current.participantToken === session.participantToken
+    )
+      return true;
+    store.getState().terminate(scope, 'INVALID_SESSION');
+    controller?.abort();
+    if (!current) onSessionEnded?.();
+    return false;
+  }
+  function deadline() {
+    clearTimeout(expiry);
+    if (!valid() || expiresAt === undefined) return;
+    if (expiresAt <= Date.now()) store.getState().terminate(scope, 'ROOM_EXPIRED');
+    else expiry = setTimeout(deadline, Math.min(expiresAt - Date.now(), 2_147_483_647));
+  }
+  function report(code: string, httpStatus?: number) {
+    if (!own()) return;
+    if (votingErrorState(code) === 'TERMINATED') {
+      store.getState().terminate(scope, code);
+      if (code === 'NOT_ROUND_PARTICIPANT') onWaiting?.();
+    } else store.getState().fail(scope, code, httpStatus);
+  }
+  async function refresh() {
+    if (!valid() || store.getState().phase === 'TERMINATED') return;
+    controller?.abort();
+    const request = new AbortController();
+    controller = request;
+    const stamp = ++revision;
+    store.getState().setConnection(scope, false, true);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      request.abort();
+    }, 10_000);
+    try {
+      const [entry, status, lobby] = await Promise.all([
+        getVoting(roomCode, session.participantToken, request.signal),
+        getVotingStatus(roomCode, session.participantToken, request.signal),
+        getLobby(roomCode, session.participantToken, request.signal),
+      ]);
+      if (request.signal.aborted || !valid() || stamp !== revision) return;
+      if (
+        entry.me.participantId !== session.participantId ||
+        status.roundId !== entry.roundId ||
+        lobby.room.roomCode !== roomCode ||
+        !lobby.participants.some((p) => p.participantId === session.participantId)
+      ) {
+        report('INVALID_RESPONSE');
+        return;
+      }
+      if (lobby.room.status !== 'ACTIVE') {
+        report(`ROOM_${lobby.room.status}`);
+        return;
+      }
+      expiresAt = Date.parse(lobby.room.expiresAt);
+      deadline();
+      if (store.getState().phase === 'TERMINATED') return;
+      store.getState().recover(scope, entry, status);
+      lastSyncedAt = Date.now();
+    } catch (error) {
+      if (valid() && stamp === revision && (!request.signal.aborted || timedOut))
+        report(
+          timedOut ? 'NETWORK_ERROR' : error instanceof ApiError ? error.code : 'INTERNAL_ERROR',
+          error instanceof ApiError ? error.status : undefined,
+        );
+    } finally {
+      clearTimeout(timer);
+      request.abort();
+      if (controller === request) {
+        controller = undefined;
+        if (own())
+          store
+            .getState()
+            .setConnection(scope, Boolean(!useMock && socket && !socket.connected), false);
+      }
     }
   }
-
-  let isStopped = false;
-  let reconcileAbortController: AbortController | null = null;
-  let hasConnectedOnce = Boolean(socket.connected);
-  let isReconnecting = false;
-
-  const handleVoteStatusChanged = (payload: VotingStatusDto) => {
-    if (isStopped) return;
-
-    // Validate socket payload with schema (requires roundId, roster, updatedAt as ISO datetime)
+  function statusChanged(payload: unknown) {
+    if (!valid()) return;
     const parsed = votingStatusSchema.safeParse(payload);
     if (!parsed.success) {
+      report('INVALID_RESPONSE');
       return;
     }
-
-    const merged = acceptVoteStatus(state, parsed.data);
-    if (merged && !isStopped) {
-      onRoster(merged);
-    }
-  };
-
-  const handleDisconnect = () => {
-    isReconnecting = true;
-  };
-
-  const handleConnect = async () => {
-    if (isStopped || !reconcileOnConnect) return;
-
-    if (skipInitialConnect && !hasConnectedOnce && !isReconnecting) {
-      hasConnectedOnce = true;
+    store.getState().status(scope, parsed.data);
+  }
+  function terminated(payload: unknown) {
+    if (!valid()) return;
+    const parsed = votingTerminatedSchema.safeParse(payload);
+    if (!parsed.success) {
+      report('INVALID_RESPONSE');
       return;
     }
-    hasConnectedOnce = true;
-    isReconnecting = false;
-
-    // Supersede any pending reconcile request
-    if (reconcileAbortController) {
-      reconcileAbortController.abort();
-      reconcileAbortController = null;
+    if (parsed.data.roundId === store.getState().entry?.roundId) {
+      controller?.abort();
+      store.getState().terminate(scope, parsed.data.reason);
+      if (parsed.data.reason === 'ROUND_CANCELLED') onWaiting?.();
     }
-
-    const controller = new AbortController();
-    reconcileAbortController = controller;
-
-    try {
-      const statusResponse = await getVotingStatus(roomCode, token, controller.signal);
-      if (isStopped || controller.signal.aborted) {
-        return;
-      }
-
-      const parsed = votingStatusSchema.safeParse(statusResponse);
-      if (!parsed.success) {
-        if (!isStopped && !controller.signal.aborted) {
-          onError?.(parsed.error);
-        }
-        return;
-      }
-
-      const merged = acceptVoteStatus(state, parsed.data);
-      if (merged && !isStopped && !controller.signal.aborted) {
-        onRoster(merged);
-      }
-    } catch (err) {
-      if (isStopped || controller.signal.aborted) {
-        return;
-      }
-      onError?.(err);
-    } finally {
-      if (reconcileAbortController === controller) {
-        reconcileAbortController = null;
-      }
+  }
+  function closed(payload: unknown) {
+    if (
+      valid() &&
+      typeof payload === 'object' &&
+      payload !== null &&
+      'roomCode' in payload &&
+      payload.roomCode === roomCode
+    )
+      report('ROOM_CLOSED');
+  }
+  function expired(payload: unknown) {
+    if (
+      valid() &&
+      typeof payload === 'object' &&
+      payload !== null &&
+      'roomCode' in payload &&
+      payload.roomCode === roomCode
+    )
+      report('ROOM_EXPIRED');
+  }
+  function ended() {
+    if (own()) {
+      controller?.abort();
+      if (getSession(roomCode)?.participantToken === session.participantToken)
+        clearSession(roomCode);
+      store.getState().terminate(scope, 'INVALID_SESSION');
+      onSessionEnded?.();
     }
-  };
-
-  socket.on('vote:status-changed', handleVoteStatusChanged);
-  socket.on('disconnect', handleDisconnect);
-  socket.on('connect', handleConnect);
-
-  return () => {
-    isStopped = true;
-    if (reconcileAbortController) {
-      reconcileAbortController.abort();
-      reconcileAbortController = null;
+  }
+  function disconnected() {
+    if (valid()) {
+      revision++;
+      controller?.abort();
+      store.getState().setConnection(scope, true, false);
     }
-    socket.off('vote:status-changed', handleVoteStatusChanged);
-    socket.off('disconnect', handleDisconnect);
-    socket.off('connect', handleConnect);
+  }
+  function connected() {
+    void refresh();
+  }
+  function connectionError() {
+    if (valid()) store.getState().setConnection(scope, true, false);
+  }
+  function invalidated() {
+    if (useMock) void refresh();
+  }
+  function storage(event: StorageEvent) {
+    if (event.key === null || event.key === `swipeat:session:${roomCode}`) {
+      valid();
+      return;
+    }
+    if (
+      useMock &&
+      ['swipeat:mock:ballots:v1', 'swipeat:mock:context:v1', 'swipeat:mock:rooms:v1'].includes(
+        event.key ?? '',
+      )
+    )
+      void refresh();
+  }
+  function visible() {
+    if (document.visibilityState === 'visible') {
+      deadline();
+      if (
+        !controller &&
+        (store.getState().reconnecting ||
+          lastSyncedAt === undefined ||
+          Date.now() - lastSyncedAt >= 30_000)
+      )
+        void refresh();
+    }
+  }
+  function hostChanged() {
+    void refresh();
+  }
+  if (!useMock && socket) {
+    socket.on('vote:status-changed', statusChanged);
+    socket.on('voting:terminated', terminated);
+    socket.on('room:closed', closed);
+    socket.on('room:expired', expired);
+    socket.on('session:ended', ended);
+    socket.on('connect', connected);
+    socket.on('disconnect', disconnected);
+    socket.on('connect_error', connectionError);
+    socket.on('context:status-changed', hostChanged);
+    if (!socket.connected) socket.connect();
+  }
+  window.addEventListener('storage', storage);
+  document.addEventListener('visibilitychange', visible);
+  if (useMock) {
+    window.addEventListener('swipeat:mock:voting-changed', invalidated);
+    window.addEventListener('swipeat:mock:context-changed', invalidated);
+  }
+  void refresh();
+  return {
+    refresh,
+    scope,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      revision++;
+      controller?.abort();
+      clearTimeout(expiry);
+      window.removeEventListener('storage', storage);
+      document.removeEventListener('visibilitychange', visible);
+      window.removeEventListener('swipeat:mock:voting-changed', invalidated);
+      window.removeEventListener('swipeat:mock:context-changed', invalidated);
+      if (socket && !useMock) {
+        socket.off('vote:status-changed', statusChanged);
+        socket.off('voting:terminated', terminated);
+        socket.off('room:closed', closed);
+        socket.off('room:expired', expired);
+        socket.off('session:ended', ended);
+        socket.off('connect', connected);
+        socket.off('disconnect', disconnected);
+        socket.off('connect_error', connectionError);
+        socket.off('context:status-changed', hostChanged);
+      }
+      // Transport belongs to RoomConnectionBoundary, not this observer.
+      if (store.getState().scope === scope) store.getState().reset();
+    },
   };
 }

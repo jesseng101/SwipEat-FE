@@ -1,4 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type * as Environment from '../config/env';
+vi.mock('../config/env', async (original) => {
+  const actual = await original<typeof Environment>();
+  return { env: { ...actual.env, enableEpic3Voting: true } };
+});
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,12 +19,16 @@ import { joinRoom } from '../api/rooms';
 import { env } from '../config/env';
 import type { CriteriaInput } from '../api/types';
 import type * as ContextRealtime from '../lib/context-realtime';
+import type * as VotingRealtime from '../lib/voting-realtime';
 import { saveSession } from '../lib/session';
 import { mockContextStore, type MockGeneration } from '../mocks/context-store';
 import { mockRoomStore } from '../mocks/room-store';
 import { server } from '../mocks/server';
 import { routes } from '../routes';
 import { useContextStore } from '../stores/context';
+import { getVoting } from '../api/voting';
+import { useVotingStore } from '../stores/voting';
+import { ContextPage } from './ContextPage';
 import { criteriaInput, deckFixture } from '../test/context-fixtures';
 
 vi.mock('../lib/lobby-realtime', () => ({ watchLobby: vi.fn(() => () => {}) }));
@@ -29,6 +38,14 @@ vi.mock('../lib/context-realtime', async (original) => {
     ...actual,
     watchContext: (options: Parameters<typeof actual.watchContext>[0]) =>
       actual.watchContext({ ...options, useMock: true }),
+  };
+});
+vi.mock('../lib/voting-realtime', async (original) => {
+  const actual = await original<typeof VotingRealtime>();
+  return {
+    ...actual,
+    watchVoting: (options: Parameters<typeof actual.watchVoting>[0]) =>
+      actual.watchVoting({ ...options, useMock: true }),
   };
 });
 const code = 'FIVE00';
@@ -91,23 +108,16 @@ describe('T14 generation, deck ready and no-match states', () => {
       });
       await screen.findByRole('heading', { name: 'Generating Master Deck' });
       await act(() => finish(job));
-      await screen.findByRole('heading', { name: 'Master Deck is ready' });
-      expect(router.state.location.pathname).toBe(`/room/${code}/deck`);
+      await screen.findByRole('heading', { name: 'Evaluate places' });
+      expect(router.state.location.pathname).toBe(`/room/${code}/vote`);
       expect(
         screen.queryByRole('button', { name: /Continue to Evaluation/i }),
       ).not.toBeInTheDocument();
       const expected = (await getContextState(code, token(n))).deck!;
-      fireEvent.click(screen.getByText('View eligible places'));
-      const rows = within(
-        screen.getByRole('list', { name: 'Eligible places in deck order' }),
-      ).getAllByRole('listitem');
-      expect(rows.map((row) => row.dataset.placeId)).toEqual(
-        expected.places.map((place) => place.placeId),
+      expect(useVotingStore.getState().entry?.places.map((p) => p.placeId)).toEqual(
+        expected.places.map((p) => p.placeId),
       );
-      expect(rows.map((row) => row.textContent)).toEqual(
-        expected.places.map((place) => `${place.rank}. ${place.name}`),
-      );
-      expect(screen.getByText(`${expected.size} eligible places`)).toBeInTheDocument();
+      expect(screen.getByText(`Card 1 of ${expected.size}`)).toBeInTheDocument();
       expect(screen.queryByText(/score|NO_PREFERENCE|SESAME/)).not.toBeInTheDocument();
     },
   );
@@ -124,12 +134,16 @@ describe('T14 generation, deck ready and no-match states', () => {
         name: `Place ${i + 1}`,
       })),
     };
-    server.use(http.get(stateUrl, () => HttpResponse.json(state)));
+    const entry = await getVoting(code, token());
+    server.use(
+      http.get(stateUrl, () => HttpResponse.json(state)),
+      http.get(`${env.apiUrl}/api/v1/rooms/${code}/voting`, () =>
+        HttpResponse.json({ ...entry, places: state.deck!.places }),
+      ),
+    );
     await open(1, `/room/${code}/criteria?edit=true`);
-    await screen.findByRole('heading', { name: 'Master Deck is ready' });
-    expect(
-      screen.getByText(`${size} eligible ${size === 1 ? 'place' : 'places'}`),
-    ).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    expect(screen.getByText(`Card 1 of ${size}`)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Edit|Review/ })).not.toBeInTheDocument();
   });
   it.each([
@@ -151,8 +165,12 @@ describe('T14 generation, deck ready and no-match states', () => {
           metadataSource,
         })),
       };
-      server.use(http.get(stateUrl, () => HttpResponse.json(state)));
-      await open(1, `/room/${code}/deck`);
+      // Retain coverage of the legacy Epic 2 snapshot component independently;
+      // production DECK_READY handoff is now tested above against VotingPage.
+      const scope = { roomCode: code, participantId: state.me.participantId };
+      useContextStore.getState().activate(scope);
+      useContextStore.getState().recover(scope, state);
+      render(<ContextPage />);
       await screen.findByRole('heading', { name: 'Master Deck is ready' });
       const notice = screen.queryByRole('complementary', { name: 'Demo data notice' });
       if (sources.some((source) => source === 'TEAM_SEED')) {
@@ -189,7 +207,7 @@ describe('T14 generation, deck ready and no-match states', () => {
     await act(() => submitCriteria(code, token(2), criteriaInput));
     await waitFor(() => expect(screen.getByTestId('group-generate')).toBeEnabled());
     fireEvent.click(screen.getByTestId('group-generate'));
-    await screen.findByRole('heading', { name: 'Master Deck is ready' });
+    await screen.findByRole('heading', { name: 'Evaluate places' });
   });
   it('lets a Guest review only their own criteria after No Match', async () => {
     await submitCriteria(code, token(2), { ...criteriaInput, radiusKm: 5, allergies: ['SESAME'] });
@@ -235,7 +253,7 @@ describe('T14 generation, deck ready and no-match states', () => {
     const retry = screen.getByRole('button', { name: 'Retry Master Deck generation' });
     fireEvent.click(retry);
     fireEvent.click(retry);
-    await screen.findByRole('heading', { name: 'Master Deck is ready' });
+    await screen.findByRole('heading', { name: 'Evaluate places' });
     expect(writes).toHaveBeenCalledTimes(1);
     expect(
       screen.queryByRole('heading', { name: 'Could not generate the deck' }),

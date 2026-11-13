@@ -1,3 +1,8 @@
+import type * as Environment from '../config/env';
+vi.mock('../config/env', async (original) => {
+  const actual = await original<typeof Environment>();
+  return { env: { ...actual.env, enableEpic3Voting: true } };
+});
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -20,6 +25,7 @@ import { mockRoomStore } from '../mocks/room-store';
 import { server } from '../mocks/server';
 import { routes } from '../routes';
 import { useContextStore } from '../stores/context';
+import { useVotingStore } from '../stores/voting';
 import { useLobbyStore } from '../stores/lobby';
 import { criteriaInput } from '../test/context-fixtures';
 import { FakeLobbySocket } from '../test/lobby-socket';
@@ -287,14 +293,17 @@ describe('T15 integrated Lobby and round recovery on PR21/PR22', () => {
           COLLECTING: 'Group completion',
           GENERATING: 'Generating Master Deck',
           NO_MATCH: 'No matching places',
-          DECK_READY: 'Master Deck is ready',
+          DECK_READY: 'Evaluate places',
         }[phase],
       });
-      await recovered();
+      if (phase === 'DECK_READY')
+        await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+      else await recovered();
       expect(router.state.location.pathname).toBe(
-        `/room/${code}/${phase === 'DECK_READY' ? 'deck' : 'status'}`,
+        phase === 'DECK_READY' ? `/room/${code}/vote` : `/room/${code}/status`,
       );
-      expect(useContextStore.getState().state?.round?.roundNo).toBe(1);
+      if (phase === 'DECK_READY') expect(useVotingStore.getState().entry?.roundId).toBeTruthy();
+      else expect(useContextStore.getState().state?.round?.roundNo).toBe(1);
       expect(connectLobby).toHaveBeenCalledTimes(1);
       expect(socket.disconnect).not.toHaveBeenCalled();
     },
