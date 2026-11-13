@@ -1,6 +1,9 @@
 import { getVotingStatus, votingStatusSchema } from '../api/voting';
 import type { ParticipantVoteStatusDto, VotingStatusDto } from '../api/types';
 import type { LobbySocket } from './socket';
+import { mergeVoteRosters } from './vote-roster';
+
+export { mergeVoteRosters };
 
 export interface WatchVoteStatusOptions {
   socket: LobbySocket;
@@ -25,26 +28,6 @@ export interface VoteStatusState {
   currentRoundId: string | null;
   latestUpdatedAt: string | null;
   currentRoster: ParticipantVoteStatusDto[] | null;
-}
-
-/**
- * Merges current and incoming rosters with monotonic absorbing SUBMITTED status (contract §4.2):
- * Once a participant is observed as SUBMITTED in this round, they remain SUBMITTED.
- * A delayed or equal-timestamp payload carrying PENDING can never revert an accepted vote.
- */
-export function mergeVoteRosters(
-  current: ParticipantVoteStatusDto[] | null,
-  incoming: ParticipantVoteStatusDto[],
-): ParticipantVoteStatusDto[] {
-  if (!current) return incoming;
-  const currentStatusMap = new Map(current.map((p) => [p.participantId, p.status]));
-  return incoming.map((p) => {
-    const prevStatus = currentStatusMap.get(p.participantId);
-    if (prevStatus === 'SUBMITTED' && p.status === 'PENDING') {
-      return { ...p, status: 'SUBMITTED' as const };
-    }
-    return p;
-  });
 }
 
 /**

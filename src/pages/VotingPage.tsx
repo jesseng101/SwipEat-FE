@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { env } from '../config/env';
 import { PlaceCard } from '../components/PlaceCard';
+import { VoteStatusPanel } from '../components/VoteStatusPanel';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { RoundLeaveControl } from '../components/RoundLeaveControl';
 import { getVotingErrorMessage } from '../lib/voting-errors';
@@ -127,21 +128,8 @@ function VotingConnection({ code }: { code: string }) {
           nextPlace={state.entry!.places[state.cursor + 1]}
         />
       )}
-      {/* Public-only roster shell; the interactive panel is Huy's T15. */}
-      <ul aria-label="Voting status" className="space-y-2">
-        {state.roster.map((p) => (
-          <li
-            key={p.participantId}
-            className="flex justify-between gap-3 rounded-xl border border-line p-3"
-          >
-            <span>
-              {p.displayName}
-              {p.isHost ? ' · Host' : ''}
-            </span>
-            <span>{p.status === 'SUBMITTED' ? 'Submitted' : 'Pending'}</span>
-          </li>
-        ))}
-      </ul>
+      {/* Public-only roster (name, Host, Pending/Submitted) read from the store. */}
+      <VoteStatusPanel roster={state.roster} myParticipantId={state.scope?.participantId} />
       <RoundLeaveControl roomCode={code} inRound={true} />
     </section>
   );

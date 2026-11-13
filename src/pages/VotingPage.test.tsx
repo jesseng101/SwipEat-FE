@@ -154,7 +154,7 @@ describe('T03 vote route shells and Epic 2 handoff', () => {
     await screen.findByRole('heading', { name: 'Evaluate places' });
     expect(router.state.location.pathname).toBe(`/room/${code}/vote`);
     expect(screen.getByText('Card 1 of 20')).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Voting status' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Participant voting statuses' })).toBeInTheDocument();
   });
   it('keeps local transitions private and renders the submitted shell after authoritative acceptance', async () => {
     await ready();
