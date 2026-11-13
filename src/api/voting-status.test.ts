@@ -29,7 +29,7 @@ describe('voting API schemas (Epic 3 Contract Alignment)', () => {
     expect(() => participantVoteStatusSchema.parse(invalid)).toThrow();
   });
 
-  it('validates a voting place snapshot without obsolete image or estimatedDistance', () => {
+  it('validates a voting place snapshot from real backend (no image or estimatedDistance)', () => {
     const valid = {
       placeId: 'pl-1',
       rank: 1,
