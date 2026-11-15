@@ -28,6 +28,8 @@ export interface PlaceCardProps {
   actions?: React.ReactNode;
   className?: string;
   onViewDetailsChange?: (isOpen: boolean) => void;
+  /** False when the parent owns a persistent live region for decisions/progress. */
+  announceProgress?: boolean;
 }
 
 /**
@@ -42,6 +44,7 @@ export function PlaceCard({
   actions,
   className = '',
   onViewDetailsChange,
+  announceProgress = true,
 }: PlaceCardProps) {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -82,7 +85,7 @@ export function PlaceCard({
       className={`mx-auto flex w-full max-w-md flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-md ${className}`}
     >
       {/* Screen-reader polite announcement when card advances (FR-38, NFR-11) */}
-      <div aria-live="polite" className="sr-only">
+      <div aria-live={announceProgress ? 'polite' : undefined} className="sr-only">
         {`Card ${currentIndex + 1} of ${totalCards}: ${place.name}`}
       </div>
 

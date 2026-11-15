@@ -1128,8 +1128,9 @@ status uses `{roundId, roster, updatedAt}`, and the draft key/schema follows §6
 - `VotingPage` renders the interactive Swipe screen (T09, `SwipeDeck` around Huy's T08 PlaceCard)
   and the existing Leave control: Like / Pass / Undo buttons, a horizontal swipe and Left/Right arrow
   keys all call the store's `choose` / `undo` (one choice per card, single-step Undo, disabled
-  visibly while syncing). Review/Confirm are T12/T13 and draft persistence/ownership are T10/T11;
-  Huy's T14/T15 screens/panel plug into this data layer later.
+  visibly while syncing). T09 connects the shared T10 draft module for save/restore/cleanup.
+  Review/Confirm remain T12/T13. T11 owns multi-tab coordination; T14/T15 now supply
+  the submitted/terminal screens and public status panel.
 
 ### Mock development and verification
 
@@ -1258,6 +1259,63 @@ must be reset along with `mockVotingStore.reset()` for a clean fixture run.
 Run `npm test`, `npm run lint`, `npm run build` and `npm run format:check`.
 `npm test` includes the T03 schema/API, state machine, mock privacy/idempotency,
 socket/recovery and route handoff tests; it does not run QA Playwright.
+
+## Epic 3 Swipe and draft integration (T09, AB#89)
+
+T09 continues PR #46 on `feature/epic3-swipe-screen`, reusing the existing T08
+PlaceCard and the T03 store/observer. Its transport and draft scope follow the
+BE Epic 3 contract **v0.2.2**, including section 6's `LocalVoteDraft` shape.
+
+- Like/Pass buttons, horizontal touch/pointer gestures and Left/Right arrow keys
+  use the same guarded store actions. One card consumes one action; double-clicks,
+  held keys, cancelled/vertical gestures and stale pointer releases do not consume
+  an extra card. Buttons retain keyboard focus when the card changes.
+- Undo reopens only the immediately preceding card. After Undo it stays disabled
+  until another forward choice. The actual final card (N=1..20) goes directly to
+  the existing Review shell; there is no swipe Undo in Review. T12 owns Review
+  toggles and Super Like UI; T13 owns Confirm/Submit/Retry/Check Status.
+- Syncing controls remain visible and disabled. View Details blocks vote inputs.
+  A persistent polite live region announces decisions/Undo; Review receives focus
+  after the final choice. No server request carries in-progress choices.
+- `watchVotingDraft` is a T09 adapter around the one T10 `vote-draft.ts` storage
+  implementation. The route observer owns its lifecycle. Matching drafts restore
+  cursor, choices, Review, Super Like and valid one-step Undo before editing.
+  Every local change is saved synchronously; hydration/background refresh/read-only
+  changes do not rewrite a draft. Storage failures show a warning and retain memory.
+- Accepted votes, terminal/eligibility/session loss and explicit Leave clear saved
+  drafts. Ordinary navigation/refresh retains unfinished data; old scopes cannot
+  write into a replacement session. Invalidated snapshots and mismatched drafts
+  are not restored, and a new round sweeps stale participant/round drafts.
+
+### Manual verification
+
+Use `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`, restart Vite, and
+follow the fixture setup in the T03 section above. The flag stays off by default
+until the remaining voting screens and integration are ready.
+
+1. Like a card, Pass another, then Undo once. Confirm the next Undo is disabled.
+2. Refresh before the last card: choices, progress and the valid Undo window remain.
+3. Complete the deck by buttons or keyboard. The last card opens Review immediately;
+   refresh restores Review. Inspect Network: there are no ballot POSTs during voting.
+4. Check mobile horizontal swipe, a short/vertical drag, double-click and held arrow
+   key; progress must advance only for an intentional single choice. Open/close View
+   Details without advancing, then continue with keyboard focus intact.
+5. Block draft writes (or simulate quota exhaustion): warning appears, controls still
+   work in memory. Submit acceptance/room termination must clear the saved draft.
+6. Test N=1, 12 and 20 using the T03 mock size configuration before entering voting.
+   Those size overrides are development fixtures; reset them for a new scenario.
+
+`npm test` includes card/input, store, draft-lifecycle and routed flow regressions.
+Browser verification uses Edge with MSW and a 375px touch-emulated viewport; it is
+not a physical-device test or the full real-backend T17/QA run.
+
+### Pending T11 coordination
+
+PR #44 remains separate: this PR honors the store's `READ_ONLY` state and never
+saves stale data from a read-only tab. It does not implement an additional editor
+lease. When #44 is merged, reconcile its `VotingPage` hook/notice wiring, then run
+the combined two-tab Take Over/Submitted lock scenarios. T11's real two-page
+browser acceptance remains pending; simulated read-only guards are not that test.
 
 ## Troubleshooting
 

@@ -9,7 +9,7 @@ const places = votingEntry(3).places;
 function setup(over: Partial<SwipeDeckProps> = {}) {
   const onChoose = vi.fn();
   const onUndo = vi.fn();
-  render(
+  const view = render(
     <SwipeDeck
       place={places[0]!}
       index={0}
@@ -21,7 +21,23 @@ function setup(over: Partial<SwipeDeckProps> = {}) {
       {...over}
     />,
   );
-  return { onChoose, onUndo };
+  return {
+    onChoose,
+    onUndo,
+    rerender: (next: Partial<SwipeDeckProps>) =>
+      view.rerender(
+        <SwipeDeck
+          place={places[0]!}
+          index={0}
+          total={3}
+          canUndo={false}
+          onChoose={onChoose}
+          onUndo={onUndo}
+          {...over}
+          {...next}
+        />,
+      ),
+  };
 }
 
 const surface = () => screen.getByTestId('swipe-surface');
@@ -40,11 +56,11 @@ describe('SwipeDeck (T09)', () => {
     expect(screen.getByTestId('swipe-undo')).toBeDisabled();
   });
 
-  it('Like and Pass buttons choose once each (NFR-01)', () => {
+  it('consumes a card only once across overlapping Like/Pass clicks', () => {
     const { onChoose } = setup();
     fireEvent.click(screen.getByTestId('swipe-like'));
     fireEvent.click(screen.getByTestId('swipe-pass'));
-    expect(onChoose.mock.calls).toEqual([['LIKE'], ['PASS']]);
+    expect(onChoose.mock.calls).toEqual([['LIKE']]);
   });
 
   it('Undo is enabled only when a single-step undo exists', () => {
@@ -60,14 +76,16 @@ describe('SwipeDeck (T09)', () => {
     fireEvent.keyDown(group, { key: 'ArrowLeft' });
     fireEvent.keyDown(group, { key: 'ArrowUp' });
     fireEvent.keyDown(group, { key: 'ArrowRight', ctrlKey: true });
-    expect(onChoose.mock.calls).toEqual([['LIKE'], ['PASS']]);
+    expect(onChoose.mock.calls).toEqual([['LIKE']]);
   });
 
-  it('a swipe past the threshold chooses by direction', () => {
+  it.each([
+    ['LIKE', 1],
+    ['PASS', -1],
+  ] as const)('a swipe past the threshold chooses %s', (decision, direction) => {
     const { onChoose } = setup();
-    drag(SWIPE_THRESHOLD_PX + 20);
-    drag(-(SWIPE_THRESHOLD_PX + 20));
-    expect(onChoose.mock.calls).toEqual([['LIKE'], ['PASS']]);
+    drag(direction * (SWIPE_THRESHOLD_PX + 20));
+    expect(onChoose.mock.calls).toEqual([[decision]]);
   });
 
   it('a short drag or a cancelled pointer chooses nothing', () => {
@@ -116,6 +134,41 @@ describe('SwipeDeck (T09)', () => {
     fireEvent.click(screen.getByRole('button', { name: /view details/i }));
     expect(screen.getByTestId('swipe-like')).toBeDisabled();
     fireEvent.keyDown(screen.getByTestId('swipe-deck'), { key: 'ArrowRight' });
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+  it('preserves keyboard focus between cards and ignores held keys and second double-click', () => {
+    const { onChoose, rerender } = setup();
+    const like = screen.getByTestId('swipe-like');
+    like.focus();
+    fireEvent.click(like, { detail: 1 });
+    rerender({ place: places[1]!, index: 1, canUndo: true });
+    expect(screen.getByTestId('swipe-like')).toHaveFocus();
+    fireEvent.click(like, { detail: 2 });
+    fireEvent.keyDown(like, { key: 'ArrowRight', repeat: true });
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(like, { key: 'ArrowLeft' });
+    expect(onChoose.mock.calls).toEqual([['LIKE'], ['PASS']]);
+  });
+  it('does not turn a vertical drag or right mouse button into a vote', () => {
+    const { onChoose } = setup();
+    fireEvent.pointerDown(surface(), { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(surface(), { pointerId: 1, clientX: 200, clientY: 350 });
+    fireEvent.pointerDown(surface(), { pointerId: 2, clientX: 100, button: 2 });
+    fireEvent.pointerUp(surface(), { pointerId: 2, clientX: 300 });
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+  it('does not apply a previous-card pointer release to the next card', () => {
+    const { onChoose, rerender } = setup();
+    fireEvent.pointerDown(surface(), { pointerId: 1, clientX: 100 });
+    fireEvent.click(screen.getByTestId('swipe-like'));
+    rerender({ place: places[1]!, index: 1 });
+    fireEvent.pointerUp(surface(), { pointerId: 1, clientX: 300 });
+    expect(onChoose).toHaveBeenCalledTimes(1);
+  });
+  it('does not fire a vote from arrow keys on View Details or the open dialog', () => {
+    const { onChoose } = setup();
+    const details = screen.getByRole('button', { name: /View Details/i });
+    fireEvent.keyDown(details, { key: 'ArrowRight' });
     expect(onChoose).not.toHaveBeenCalled();
   });
 });

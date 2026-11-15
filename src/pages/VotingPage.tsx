@@ -1,4 +1,4 @@
-import { useEffect, useRef, useId } from 'react';
+import { useEffect, useRef, useId, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { env } from '../config/env';
@@ -20,7 +20,7 @@ export function VotingPage() {
   if (!env.enableEpic3Voting) return <Navigate to={`/room/${parsed.data}/deck`} replace />;
   return <VotingConnection key={parsed.data} code={parsed.data} />;
 }
-/** Read-only T03 shells. T09/T12/T13 provide the interactive screens. */
+/** T09 Swipe; Review/Confirm remain the T12/T13 handoff. */
 function VotingConnection({ code }: { code: string }) {
   const navigate = useNavigate();
   const transport = useRoomTransport();
@@ -37,9 +37,12 @@ function VotingConnection({ code }: { code: string }) {
       recovering: s.recovering,
       reconnecting: s.reconnecting,
       roster: s.roster,
+      draftStorageUnavailable: s.draftStorageUnavailable,
     })),
   );
   const ownsScope = state.scope?.roomCode === code && state.scope.id === scopeId;
+  const [announcement, setAnnouncement] = useState('');
+  const heading = useRef<HTMLHeadingElement>(null);
   const observer = useRef<ReturnType<typeof watchVoting> | null>(null);
   useEffect(() => {
     const session = getSession(code);
@@ -67,6 +70,9 @@ function VotingConnection({ code }: { code: string }) {
   useEffect(() => {
     if (ownsScope && state.phase === 'TERMINATED') transport?.disconnect();
   }, [ownsScope, state.phase, transport]);
+  useEffect(() => {
+    if (ownsScope && state.phase === 'REVIEW') heading.current?.focus();
+  }, [ownsScope, state.phase]);
   if (!ownsScope || state.phase === 'LOADING') return <p role="status">Loading your places…</p>;
   if (state.phase === 'TERMINATED')
     return ['ROOM_CLOSED', 'ROOM_EXPIRED'].includes(state.termination ?? '') ? (
@@ -99,7 +105,16 @@ function VotingConnection({ code }: { code: string }) {
   const place = state.entry?.places[state.cursor];
   return (
     <section className="space-y-5" data-testid="voting-page">
-      <h1 className="text-2xl font-bold">
+      <p
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+        data-testid="vote-announcement"
+      >
+        {announcement}
+      </p>
+      <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">
         {state.phase === 'SUBMITTED'
           ? 'Vote submitted'
           : state.phase === 'READ_ONLY'
@@ -116,6 +131,11 @@ function VotingConnection({ code }: { code: string }) {
       {state.error && (
         <p role="status">{getVotingErrorMessage(state.error)} Your current vote is preserved.</p>
       )}
+      {state.draftStorageUnavailable && (
+        <p role="alert" className="rounded-xl border border-line bg-brand-50 p-3 text-sm">
+          Your browser could not save your choices; refreshing may lose unsent choices.
+        </p>
+      )}
       <p className="text-sm text-muted">
         {state.phase === 'SUBMITTED'
           ? 'Your vote is locked. Waiting for the group result.'
@@ -123,16 +143,33 @@ function VotingConnection({ code }: { code: string }) {
       </p>
       {state.phase === 'SWIPE' && place && (
         <SwipeDeck
-          // A new card is a new gesture: reset drag and details state per card.
-          key={place.placeId}
+          announceProgress={false}
           place={place}
           index={state.cursor}
           total={state.entry!.places.length}
           nextPlace={state.entry!.places[state.cursor + 1]}
           disabled={state.recovering || state.reconnecting}
           canUndo={Boolean(state.lastAction?.undoable)}
-          onChoose={(decision) => useVotingStore.getState().choose(place.placeId, decision)}
-          onUndo={() => useVotingStore.getState().undo()}
+          onChoose={(decision) => {
+            const before = useVotingStore.getState();
+            before.choose(place.placeId, decision);
+            const after = useVotingStore.getState();
+            if (after.scope !== before.scope || after.cursor !== before.cursor + 1) return false;
+            setAnnouncement(
+              `${decision === 'LIKE' ? 'Liked' : 'Passed'} ${place.name}. ${after.phase === 'REVIEW' ? 'All places evaluated. Review your choices.' : `Card ${after.cursor + 1} of ${after.entry!.places.length}: ${after.entry!.places[after.cursor]!.name}.`}`,
+            );
+            return true;
+          }}
+          onUndo={() => {
+            const before = useVotingStore.getState();
+            before.undo();
+            const after = useVotingStore.getState();
+            if (after.scope !== before.scope || after.cursor !== before.cursor - 1) return false;
+            setAnnouncement(
+              `Previous choice undone. Card ${after.cursor + 1} of ${after.entry!.places.length}.`,
+            );
+            return true;
+          }}
         />
       )}
       {/* Public-only roster (name, Host, Pending/Submitted) read from the store. */}

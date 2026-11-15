@@ -7,6 +7,8 @@ import { useVotingStore, type VotingStore } from '../stores/voting';
 import { clearSession, getSession, type StoredSession } from './session';
 import type { LobbySocket } from './socket';
 import { votingErrorState } from './voting-errors';
+import { watchVotingDraft } from './voting-draft-sync';
+import { clearVoteDrafts, shouldDeleteDraftAfterFailure } from './vote-draft';
 
 interface Options {
   scopeId?: string;
@@ -38,6 +40,13 @@ export function watchVoting({
   let expiresAt: number | undefined;
   let lastSyncedAt: number | undefined;
   const own = () => !stopped && store.getState().scope === scope;
+  const stopDraft = watchVotingDraft(store, scope, () => {
+    const current = getSession(roomCode);
+    return (
+      current?.participantId === session.participantId &&
+      current.participantToken === session.participantToken
+    );
+  });
   function valid() {
     if (!own()) return false;
     const current = getSession(roomCode);
@@ -59,6 +68,7 @@ export function watchVoting({
   }
   function report(code: string, httpStatus?: number) {
     if (!own()) return;
+    if (shouldDeleteDraftAfterFailure(httpStatus)) clearVoteDrafts(scope.participantId);
     if (votingErrorState(code) === 'TERMINATED') {
       store.getState().terminate(scope, code);
       if (code === 'NOT_ROUND_PARTICIPANT') onWaiting?.();
@@ -238,7 +248,15 @@ export function watchVoting({
     scope,
     stop() {
       if (stopped) return;
+      // Explicit Leave clears the room session before route unmount; ordinary
+      // navigation/refresh keeps it and must retain the unfinished draft.
+      if (
+        store.getState().scope === scope &&
+        getSession(roomCode)?.participantToken !== session.participantToken
+      )
+        clearVoteDrafts(scope.participantId);
       stopped = true;
+      stopDraft();
       revision++;
       controller?.abort();
       clearTimeout(expiry);
