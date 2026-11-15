@@ -63,6 +63,62 @@ function open(path = `/room/${code}/vote`) {
   return { ...view, router };
 }
 describe('T03 vote route shells and Epic 2 handoff', () => {
+  it('T12 persists toggles/Super Like, restores Review and sends no ballot when opening/cancelling confirmation', async () => {
+    await ready();
+    mockVotingStore.configure(code, { size: 12 });
+    const view = open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    const entry = useVotingStore.getState().entry!;
+    const posts = vi.fn();
+    server.use(
+      http.post(`${env.apiUrl}/api/v1/rooms/${code}/voting/ballot`, () => {
+        posts();
+        return undefined;
+      }),
+    );
+    for (let i = 0; i < entry.places.length; i++) fireEvent.click(screen.getByTestId('swipe-pass'));
+    const name = entry.places[0]!.name;
+    fireEvent.click(screen.getByRole('button', { name: `Like ${name}` }));
+    expect(screen.getByTestId('vote-announcement')).toHaveTextContent('moved to Liked');
+    fireEvent.click(screen.getByRole('button', { name: `Super Like ${name}` }));
+    const key = voteDraftKey(entry.me.participantId, entry.roundId);
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+      superLikePlaceId: entry.places[0]!.placeId,
+      phase: 'REVIEW',
+    });
+    view.unmount();
+    open();
+    await screen.findByRole('heading', { name: 'Review your choices' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    expect(screen.getByRole('button', { name: `Super Like ${name}` })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Vote' }));
+    expect(useVotingStore.getState().phase).toBe('CONFIRM');
+    expect(screen.getByText('Your vote has not been sent.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: `Like ${name}` })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Return to review' }));
+    expect(screen.getByRole('button', { name: 'Submit Vote' })).toBeEnabled();
+    expect(posts).not.toHaveBeenCalled();
+  });
+  it('T12 keeps known unconfirmed submission choices non-editable', async () => {
+    await ready();
+    open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    act(() => {
+      for (const p of useVotingStore.getState().entry!.places)
+        useVotingStore.getState().choose(p.placeId, 'LIKE');
+      const state = useVotingStore.getState();
+      state.confirm();
+      state.submitting();
+      state.submitFailed(state.scope!, 'SUBMISSION_UNCONFIRMED');
+    });
+    expect(screen.getByRole('button', { name: 'Submit Vote' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: /^Super Like / })[0]).toBeDisabled();
+  });
   it.each([1, 12, 20] as const)(
     'evaluates an actual %i-card deck and persists Review with no ballot POST',
     async (size) => {

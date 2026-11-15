@@ -1317,6 +1317,57 @@ lease. When #44 is merged, reconcile its `VotingPage` hook/notice wiring, then r
 the combined two-tab Take Over/Submitted lock scenarios. T11's real two-page
 browser acceptance remains pending; simulated read-only guards are not that test.
 
+## Epic 3 Review & Finalize (T12, AB#94)
+
+Built from T09 PR #46 head `1787a28` on `feature/epic3-review-finalize`.
+This change depends on #46 and must follow it into `dev`; its draft PR targets
+`feature/epic3-swipe-screen` so reviewers see only T12 changes.
+
+- WF-02 shows Liked/Passed groups in locked-deck order, with each place once.
+  Like toggles immediately move the row, restore focus to its toggle in the new
+  group and announce the change through the existing persistent live region.
+- Super Like is optional and limited to one currently Liked place. Its pressed
+  buttons assign, clear or transfer it; moving that place to Passed clears it.
+  All-Passed remains valid with Submit enabled and Super Like unavailable.
+- `isCompleteBallot` is shared by the UI and the store confirmation guard:
+  exactly N explicit LIKE/PASS choices, no extra ids and a valid optional Super Like.
+  Missing/unsupported choices are never interpreted as Pass. Invalid local data
+  disables Submit and asks for a refresh/recovery rather than inventing choices.
+- T09/T10 synchronously save Review toggles and Super Like. Refresh restores the
+  same choices and assignment; public vote status still contains status only.
+- Review mutations are disabled during recovery/reconnect, read-only ownership,
+  confirmation and known `SUBMISSION_UNCONFIRMED`. Live store/scope checks reject
+  stale UI actions after server acceptance or session/phase changes.
+
+### Submit handoff to T13
+
+Submit Vote performs only the local `CONFIRM` transition. The confirmation handoff
+shows the read-only choices, a no-vote-sent message and Return to review. It has no
+network send action. T13 will replace this handoff with WF-05's required modal and
+explicit Confirm Submit / timeout / Check Status protocol. This PR does not claim
+that ballot submission or its confirmation modal is complete.
+
+### Verification
+
+Enable `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`; use the T03 fixture
+setup and complete the deck through the T09 controls.
+
+1. Toggle a Passed place into Liked and back; confirm each place occurs once, rows
+   stay in deck order, focus follows the toggle and the new group is announced.
+2. Like two places. Assign Super Like to the first, transfer to the second, clear it
+   and assign it again. Move that place to Passed and verify the assignment clears.
+3. Use only keyboard Tab/Enter/Space for Review controls. Check the pressed states
+   and focused controls as the row changes groups. Try mobile and desktop widths.
+4. Refresh Review: choices and optional Super Like restore. Submit Vote and Return
+   to review must send zero ballot POSTs; all-Passed is allowed without a Super Like.
+5. During recovery/read-only/known unconfirmed state, Review must not mutate choices.
+   Accepted/terminal states hide the editable Review. T11's combined lease tests
+   and T13's actual submission/recovery flow remain their respective integrations.
+
+Run `npm run lint`, `npm run build`, `npm run format:check` and `npm test`.
+Component/store tests cover AC-06.1..06.3 and AC-07.1..07.4, exact coverage for
+N=1/12/20, invalid state guards, draft restore and no network writes before Confirm.
+
 ## Troubleshooting
 
 - **Blank page or `Invalid environment variables`** – `.env` has a wrong value; copy `.env.example` again.

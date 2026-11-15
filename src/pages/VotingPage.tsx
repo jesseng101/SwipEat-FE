@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { env } from '../config/env';
 import { SwipeDeck } from '../components/SwipeDeck';
+import { BallotReview } from '../components/BallotReview';
 import { VoteStatusPanel } from '../components/VoteStatusPanel';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { RoundLeaveControl } from '../components/RoundLeaveControl';
@@ -20,7 +21,7 @@ export function VotingPage() {
   if (!env.enableEpic3Voting) return <Navigate to={`/room/${parsed.data}/deck`} replace />;
   return <VotingConnection key={parsed.data} code={parsed.data} />;
 }
-/** T09 Swipe; Review/Confirm remain the T12/T13 handoff. */
+/** T09 Swipe and T12 Review; network submission belongs to the T13 handoff. */
 function VotingConnection({ code }: { code: string }) {
   const navigate = useNavigate();
   const transport = useRoomTransport();
@@ -32,6 +33,9 @@ function VotingConnection({ code }: { code: string }) {
       entry: s.entry,
       cursor: s.cursor,
       lastAction: s.lastAction,
+      choices: s.choices,
+      superLikePlaceId: s.superLikePlaceId,
+      readOnly: s.readOnly,
       termination: s.termination,
       error: s.error,
       recovering: s.recovering,
@@ -103,6 +107,20 @@ function VotingConnection({ code }: { code: string }) {
       </section>
     );
   const place = state.entry?.places[state.cursor];
+  const reviewState = () => {
+    const current = useVotingStore.getState();
+    return current.scope === state.scope &&
+      current.entry?.roundId === state.entry?.roundId &&
+      current.entry?.deckId === state.entry?.deckId &&
+      current.entry?.deckVersion === state.entry?.deckVersion &&
+      current.phase === 'REVIEW' &&
+      !current.readOnly &&
+      !current.recovering &&
+      !current.reconnecting &&
+      current.error !== 'SUBMISSION_UNCONFIRMED'
+      ? current
+      : null;
+  };
   return (
     <section className="space-y-5" data-testid="voting-page">
       <p
@@ -171,6 +189,77 @@ function VotingConnection({ code }: { code: string }) {
             return true;
           }}
         />
+      )}
+      {state.entry &&
+        (['REVIEW', 'CONFIRM'].includes(state.phase) ||
+          (state.phase === 'READ_ONLY' && state.cursor === state.entry.places.length)) && (
+          <BallotReview
+            entry={state.entry}
+            choices={state.choices}
+            superLikePlaceId={state.superLikePlaceId}
+            disabled={
+              state.phase !== 'REVIEW' ||
+              state.readOnly ||
+              state.recovering ||
+              state.reconnecting ||
+              state.error === 'SUBMISSION_UNCONFIRMED'
+            }
+            showSubmit={state.phase !== 'CONFIRM'}
+            onToggle={(placeId) => {
+              const before = reviewState();
+              if (!before) return false;
+              before.toggle(placeId);
+              const after = useVotingStore.getState();
+              if (after.choices === before.choices) return false;
+              const name = after.entry!.places.find((p) => p.placeId === placeId)!.name;
+              setAnnouncement(
+                `${name} moved to ${after.choices[placeId] === 'LIKE' ? 'Liked' : 'Passed'}.${before.superLikePlaceId === placeId && after.superLikePlaceId === null ? ' Super Like cleared.' : ''}`,
+              );
+              return true;
+            }}
+            onSuperLike={(placeId) => {
+              const before = reviewState();
+              if (!before) return false;
+              before.superLike(placeId);
+              const after = useVotingStore.getState();
+              if (after.superLikePlaceId === before.superLikePlaceId) return false;
+              setAnnouncement(
+                placeId === null
+                  ? 'Super Like cleared.'
+                  : `Super Like assigned to ${after.entry!.places.find((p) => p.placeId === placeId)!.name}.`,
+              );
+              return true;
+            }}
+            onSubmit={() => {
+              const current = reviewState();
+              if (current) current.confirm();
+            }}
+          />
+        )}
+      {state.phase === 'CONFIRM' && (
+        <section
+          aria-label="Vote confirmation"
+          className="space-y-3 rounded-2xl border border-line bg-brand-50 p-4"
+        >
+          <h2 className="font-bold">Confirm your vote</h2>
+          <p>Your vote has not been sent.</p>
+          <button
+            type="button"
+            className="min-h-12 rounded-xl border border-line px-4 font-semibold focus-visible:outline-2 focus-visible:outline-brand-800"
+            onClick={() => {
+              const current = useVotingStore.getState();
+              if (
+                current.scope === state.scope &&
+                current.entry?.roundId === state.entry?.roundId &&
+                current.entry?.deckId === state.entry?.deckId &&
+                current.entry?.deckVersion === state.entry?.deckVersion
+              )
+                current.cancelConfirm();
+            }}
+          >
+            Return to review
+          </button>
+        </section>
       )}
       {/* Public-only roster (name, Host, Pending/Submitted) read from the store. */}
       <VoteStatusPanel roster={state.roster} myParticipantId={state.scope?.participantId} />

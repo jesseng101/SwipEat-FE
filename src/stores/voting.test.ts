@@ -10,6 +10,38 @@ beforeEach(() => {
   store.getState().recover(scope, votingEntry());
 });
 describe('T03 private voting state', () => {
+  it.each(['missing', 'extra', 'unsupported', 'invalid Super Like'] as const)(
+    'T12 refuses confirmation with %s instead of inventing a Pass',
+    (kind) => {
+      for (const p of votingEntry().places) store.getState().choose(p.placeId, 'PASS');
+      const choices = { ...store.getState().choices };
+      if (kind === 'missing') delete choices['place-1'];
+      if (kind === 'extra') choices['unknown-place'] = 'LIKE';
+      if (kind === 'unsupported') Reflect.set(choices, 'place-1', 'UNSUPPORTED');
+      store.setState({
+        choices,
+        ...(kind === 'invalid Super Like' ? { superLikePlaceId: 'place-1' } : {}),
+      });
+      store.getState().confirm();
+      expect(store.getState().phase).toBe('REVIEW');
+    },
+  );
+  it('T12 review mutations honor the read-only flag even during a stale render', () => {
+    for (const p of votingEntry().places) store.getState().choose(p.placeId, 'LIKE');
+    store.setState({ readOnly: true });
+    store.getState().toggle('place-1');
+    store.getState().superLike('place-1');
+    store.getState().confirm();
+    expect(store.getState().choices['place-1']).toBe('LIKE');
+    expect(store.getState().superLikePlaceId).toBeNull();
+    expect(store.getState().phase).toBe('REVIEW');
+  });
+  it('T12 refuses Super Like for a place outside the locked deck', () => {
+    for (const p of votingEntry().places) store.getState().choose(p.placeId, 'LIKE');
+    store.setState({ choices: { ...store.getState().choices, unknown: 'LIKE' } });
+    store.getState().superLike('unknown');
+    expect(store.getState().superLikePlaceId).toBeNull();
+  });
   function beginSubmit() {
     for (const p of votingEntry().places) store.getState().choose(p.placeId, 'LIKE');
     store.getState().superLike('place-1');
