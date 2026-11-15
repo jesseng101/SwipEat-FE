@@ -49,20 +49,20 @@ describe('T03 private voting state', () => {
     store.getState().submitting();
   }
   it.each(['SUBMISSION_UNCONFIRMED', 'NETWORK_ERROR', 'INTERNAL_ERROR', 'INVALID_BALLOT'])(
-    'returns to Review after submit %s with all choices and Super Like intact',
+    'keeps choices and locks ambiguous submit %s until status recovery',
     (code) => {
       beginSubmit();
       const choices = store.getState().choices;
       store.getState().submitFailed(scope, code);
       expect(store.getState()).toMatchObject({
-        phase: 'REVIEW',
+        phase: code === 'INVALID_BALLOT' ? 'REVIEW' : 'UNCONFIRMED',
         choices,
         superLikePlaceId: 'place-1',
         error: code,
         acceptedBallot: null,
       });
       store.getState().confirm();
-      expect(store.getState().phase).toBe('CONFIRM');
+      expect(store.getState().phase).toBe(code === 'INVALID_BALLOT' ? 'CONFIRM' : 'UNCONFIRMED');
     },
   );
   it('blocks invalid accepted responses instead of staying Submitting', () => {
@@ -70,7 +70,7 @@ describe('T03 private voting state', () => {
     const ballot = acceptedBallot();
     ballot.choices.pop();
     store.getState().accept(scope, ballot);
-    expect(store.getState().phase).toBe('ERROR');
+    expect(store.getState().phase).toBe('UNCONFIRMED');
     expect(store.getState().error).toBe('INVALID_RESPONSE');
     expect(Object.keys(store.getState().choices)).toHaveLength(12);
     expect(store.getState().acceptedBallot).toBeNull();
@@ -90,7 +90,7 @@ describe('T03 private voting state', () => {
       expect(store.getState().phase).toBe('SWIPE');
     },
   );
-  it.each(['DECK_INVALID', 'ROUND_NOT_READY', 'DECK_MISMATCH', 'INVALID_RESPONSE'])(
+  it.each(['DECK_INVALID', 'ROUND_NOT_READY', 'DECK_MISMATCH'])(
     'blocks a failed submit with %s without discarding its choices',
     (code) => {
       beginSubmit();
@@ -102,7 +102,7 @@ describe('T03 private voting state', () => {
   it('does not classify a conflict code as acceptance; T13 must supply the own accepted ballot', () => {
     beginSubmit();
     store.getState().submitFailed(scope, 'ALREADY_SUBMITTED_CONFLICT');
-    expect(store.getState().phase).toBe('ERROR');
+    expect(store.getState().phase).toBe('UNCONFIRMED');
     expect(store.getState().acceptedBallot).toBeNull();
     store.getState().accept(scope, acceptedBallot());
     expect(store.getState().phase).toBe('SUBMITTED');

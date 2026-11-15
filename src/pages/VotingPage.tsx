@@ -3,6 +3,9 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { env } from '../config/env';
 import { SwipeDeck } from '../components/SwipeDeck';
+import { ConfirmVoteDialog } from '../components/ConfirmVoteDialog';
+import { watchVotingSubmission } from '../lib/voting-submission';
+import { isCompleteBallot } from '../lib/voting-ballot';
 import { BallotReview } from '../components/BallotReview';
 import { VoteStatusPanel } from '../components/VoteStatusPanel';
 import { RoomErrorState } from '../components/RoomErrorState';
@@ -21,7 +24,7 @@ export function VotingPage() {
   if (!env.enableEpic3Voting) return <Navigate to={`/room/${parsed.data}/deck`} replace />;
   return <VotingConnection key={parsed.data} code={parsed.data} />;
 }
-/** T09 Swipe and T12 Review; network submission belongs to the T13 handoff. */
+/** T09 Swipe, T12 Review and the explicit T13 confirmation/submission flow. */
 function VotingConnection({ code }: { code: string }) {
   const navigate = useNavigate();
   const transport = useRoomTransport();
@@ -36,6 +39,8 @@ function VotingConnection({ code }: { code: string }) {
       choices: s.choices,
       superLikePlaceId: s.superLikePlaceId,
       readOnly: s.readOnly,
+      checkingSubmission: s.checkingSubmission,
+      submissionConflict: s.submissionConflict,
       termination: s.termination,
       error: s.error,
       recovering: s.recovering,
@@ -47,6 +52,7 @@ function VotingConnection({ code }: { code: string }) {
   const ownsScope = state.scope?.roomCode === code && state.scope.id === scopeId;
   const [announcement, setAnnouncement] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
+  const submission = useRef<ReturnType<typeof watchVotingSubmission> | null>(null);
   const observer = useRef<ReturnType<typeof watchVoting> | null>(null);
   useEffect(() => {
     const session = getSession(code);
@@ -66,7 +72,11 @@ function VotingConnection({ code }: { code: string }) {
       },
     });
     observer.current = connection;
+    const sender = watchVotingSubmission(useVotingStore, connection.scope, session);
+    submission.current = sender;
     return () => {
+      sender.stop();
+      submission.current = null;
       connection.stop();
       observer.current = null;
     };
@@ -74,8 +84,20 @@ function VotingConnection({ code }: { code: string }) {
   useEffect(() => {
     if (ownsScope && state.phase === 'TERMINATED') transport?.disconnect();
   }, [ownsScope, state.phase, transport]);
+  const previousPhase = useRef(state.phase);
   useEffect(() => {
-    if (ownsScope && state.phase === 'REVIEW') heading.current?.focus();
+    if (ownsScope && state.phase === 'REVIEW' && previousPhase.current === 'CONFIRM') {
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="ballot-review"] button[data-review-submit]',
+        )
+        ?.focus();
+    } else if (
+      ownsScope &&
+      ['REVIEW', 'UNCONFIRMED', 'SUBMITTED', 'SUBMITTING'].includes(state.phase)
+    )
+      heading.current?.focus();
+    previousPhase.current = state.phase;
   }, [ownsScope, state.phase]);
   if (!ownsScope || state.phase === 'LOADING') return <p role="status">Loading your places…</p>;
   if (state.phase === 'TERMINATED')
@@ -139,19 +161,29 @@ function VotingConnection({ code }: { code: string }) {
             ? 'Voting is open in another tab'
             : state.phase === 'SWIPE'
               ? 'Evaluate places'
-              : state.phase === 'SUBMITTING'
-                ? 'Submitting your vote…'
-                : 'Review your choices'}
+              : state.phase === 'UNCONFIRMED'
+                ? 'Submission not confirmed'
+                : state.phase === 'SUBMITTING'
+                  ? 'Submitting your vote…'
+                  : 'Review your choices'}
       </h1>
       {(state.reconnecting || state.recovering) && (
         <p role="status">{state.reconnecting ? 'Reconnecting…' : 'Syncing your round…'}</p>
       )}
       {state.error && (
-        <p role="status">{getVotingErrorMessage(state.error)} Your current vote is preserved.</p>
+        <p role="status">
+          {getVotingErrorMessage(state.error)}
+          {Object.keys(state.choices).length > 0 ? ' Your current vote is preserved.' : ''}
+        </p>
       )}
       {state.draftStorageUnavailable && (
         <p role="alert" className="rounded-xl border border-line bg-brand-50 p-3 text-sm">
           Your browser could not save your choices; refreshing may lose unsent choices.
+        </p>
+      )}
+      {state.phase === 'SUBMITTED' && state.submissionConflict && (
+        <p role="status">
+          Your previously submitted vote remains locked. No choices were replaced.
         </p>
       )}
       <p className="text-sm text-muted">
@@ -190,8 +222,52 @@ function VotingConnection({ code }: { code: string }) {
           }}
         />
       )}
+      {state.phase === 'UNCONFIRMED' && (
+        <section
+          aria-label="Submission recovery"
+          className="space-y-3 rounded-2xl border border-line bg-brand-50 p-4"
+        >
+          <h2 className="font-bold">Check your submission</h2>
+          {state.checkingSubmission && <p role="status">Checking submission status...</p>}
+          <p>
+            Your choices are kept unchanged until the server confirms your submission. Retry checks
+            status first and only resends this same vote if it is still pending.
+          </p>
+          {state.entry && !isCompleteBallot(state.entry, state.choices, state.superLikePlaceId) && (
+            <p role="alert">
+              Your complete draft is unavailable. Check Status to find out whether your vote was
+              accepted.
+            </p>
+          )}
+          <button
+            type="button"
+            disabled={state.checkingSubmission || state.recovering || state.reconnecting}
+            className="min-h-12 rounded-xl border border-line px-4 font-semibold disabled:opacity-50"
+            onClick={() => void submission.current?.check()}
+          >
+            Check Status
+          </button>
+          {!state.submissionConflict && (
+            <button
+              type="button"
+              disabled={
+                state.checkingSubmission ||
+                state.readOnly ||
+                state.recovering ||
+                state.reconnecting ||
+                !state.entry ||
+                !isCompleteBallot(state.entry, state.choices, state.superLikePlaceId)
+              }
+              className="ml-3 min-h-12 rounded-xl bg-brand-800 px-4 font-semibold text-white disabled:opacity-50"
+              onClick={() => void submission.current?.retry()}
+            >
+              Retry
+            </button>
+          )}
+        </section>
+      )}
       {state.entry &&
-        (['REVIEW', 'CONFIRM'].includes(state.phase) ||
+        (['REVIEW', 'CONFIRM', 'UNCONFIRMED'].includes(state.phase) ||
           (state.phase === 'READ_ONLY' && state.cursor === state.entry.places.length)) && (
           <BallotReview
             entry={state.entry}
@@ -204,7 +280,7 @@ function VotingConnection({ code }: { code: string }) {
               state.reconnecting ||
               state.error === 'SUBMISSION_UNCONFIRMED'
             }
-            showSubmit={state.phase !== 'CONFIRM'}
+            showSubmit={state.phase !== 'UNCONFIRMED'}
             onToggle={(placeId) => {
               const before = reviewState();
               if (!before) return false;
@@ -236,30 +312,26 @@ function VotingConnection({ code }: { code: string }) {
             }}
           />
         )}
-      {state.phase === 'CONFIRM' && (
-        <section
-          aria-label="Vote confirmation"
-          className="space-y-3 rounded-2xl border border-line bg-brand-50 p-4"
-        >
-          <h2 className="font-bold">Confirm your vote</h2>
-          <p>Your vote has not been sent.</p>
-          <button
-            type="button"
-            className="min-h-12 rounded-xl border border-line px-4 font-semibold focus-visible:outline-2 focus-visible:outline-brand-800"
-            onClick={() => {
-              const current = useVotingStore.getState();
-              if (
-                current.scope === state.scope &&
-                current.entry?.roundId === state.entry?.roundId &&
-                current.entry?.deckId === state.entry?.deckId &&
-                current.entry?.deckVersion === state.entry?.deckVersion
-              )
-                current.cancelConfirm();
-            }}
-          >
-            Return to review
-          </button>
-        </section>
+      {state.phase === 'CONFIRM' && state.entry && (
+        <ConfirmVoteDialog
+          liked={Object.values(state.choices).filter((v) => v === 'LIKE').length}
+          passed={Object.values(state.choices).filter((v) => v === 'PASS').length}
+          superLikeName={
+            state.entry.places.find((p) => p.placeId === state.superLikePlaceId)?.name ?? null
+          }
+          disabled={state.readOnly || state.recovering || state.reconnecting}
+          onCancel={() => {
+            const current = useVotingStore.getState();
+            if (
+              current.scope === state.scope &&
+              current.entry?.roundId === state.entry?.roundId &&
+              current.entry?.deckId === state.entry?.deckId &&
+              current.entry?.deckVersion === state.entry?.deckVersion
+            )
+              current.cancelConfirm();
+          }}
+          onConfirm={() => void submission.current?.confirm()}
+        />
       )}
       {/* Public-only roster (name, Host, Pending/Submitted) read from the store. */}
       <VoteStatusPanel roster={state.roster} myParticipantId={state.scope?.participantId} />

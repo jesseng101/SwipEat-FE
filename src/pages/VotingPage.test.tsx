@@ -40,6 +40,8 @@ vi.mock('../lib/context-realtime', async (original) => {
       actual.watchContext({ ...options, useMock: true }),
   };
 });
+import { mockNativeDialog } from '../test/native-dialog';
+mockNativeDialog();
 const code = 'FIVE00',
   token = 'mock-token-FIVE00-1';
 beforeEach(async () => {
@@ -63,6 +65,49 @@ function open(path = `/room/${code}/vote`) {
   return { ...view, router };
 }
 describe('T03 vote route shells and Epic 2 handoff', () => {
+  it('T13 sends only after explicit Confirm and renders locked Submitted after acceptance', async () => {
+    await ready();
+    mockVotingStore.configure(code, { size: 1 });
+    open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    fireEvent.click(screen.getByTestId('swipe-pass'));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Vote' }));
+    expect(mockVotingStore.mine(code, token).myStatus).toBe('PENDING');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Submit Vote' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Vote' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Submit' }));
+    await screen.findByRole('heading', { name: 'Vote submitted' });
+    expect(mockVotingStore.mine(code, token).myStatus).toBe('SUBMITTED');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Submit Vote' })).not.toBeInTheDocument();
+  });
+  it('T13 network failure keeps Review locked and Check Status never sends a second ballot', async () => {
+    await ready();
+    mockVotingStore.configure(code, { size: 1 });
+    open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
+    const posts = vi.fn();
+    server.use(
+      http.post(`${env.apiUrl}/api/v1/rooms/${code}/voting/ballot`, () => {
+        posts();
+        return HttpResponse.error();
+      }),
+    );
+    fireEvent.click(screen.getByTestId('swipe-like'));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Vote' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Submit' }));
+    await screen.findByRole('button', { name: 'Check Status' });
+    expect(screen.getAllByRole('button', { name: /^Super Like / })[0]).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Check Status' }));
+    await waitFor(() => expect(useVotingStore.getState().checkingSubmission).toBe(false));
+    expect(posts).toHaveBeenCalledTimes(1);
+    expect(useVotingStore.getState().phase).toBe('UNCONFIRMED');
+  });
+
   it('T12 persists toggles/Super Like, restores Review and sends no ballot when opening/cancelling confirmation', async () => {
     await ready();
     mockVotingStore.configure(code, { size: 12 });
@@ -97,9 +142,9 @@ describe('T03 vote route shells and Epic 2 handoff', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Submit Vote' }));
     expect(useVotingStore.getState().phase).toBe('CONFIRM');
-    expect(screen.getByText('Your vote has not been sent.')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Submit your final vote?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: `Like ${name}` })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Return to review' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('button', { name: 'Submit Vote' })).toBeEnabled();
     expect(posts).not.toHaveBeenCalled();
   });
@@ -116,7 +161,8 @@ describe('T03 vote route shells and Epic 2 handoff', () => {
       state.submitting();
       state.submitFailed(state.scope!, 'SUBMISSION_UNCONFIRMED');
     });
-    expect(screen.getByRole('button', { name: 'Submit Vote' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Submit Vote' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check Status' })).toBeEnabled();
     expect(screen.getAllByRole('button', { name: /^Super Like / })[0]).toBeDisabled();
   });
   it.each([1, 12, 20] as const)(
@@ -206,7 +252,8 @@ describe('T03 vote route shells and Epic 2 handoff', () => {
       const store = useVotingStore.getState();
       store.submitFailed(store.scope!, 'SUBMISSION_UNCONFIRMED');
     });
-    expect(screen.getByRole('heading', { name: 'Review your choices' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Submission not confirmed' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check Status' })).toBeEnabled();
     expect(screen.getByText(/Your submission has not been confirmed/)).toBeInTheDocument();
     expect(Object.keys(useVotingStore.getState().choices)).toHaveLength(20);
     expect(mockVotingStore.mine(code, token).myStatus).toBe('PENDING');
@@ -244,7 +291,8 @@ describe('T03 vote route shells and Epic 2 handoff', () => {
     await waitFor(() => expect(useVotingStore.getState().recovering).toBe(false));
     act(() => useVotingStore.getState().fail(useVotingStore.getState().scope!, 'NETWORK_ERROR'));
     expect(screen.getByRole('heading', { name: 'Evaluate places' })).toBeInTheDocument();
-    expect(screen.getByText(/Your current vote is preserved/)).toBeInTheDocument();
+    expect(screen.getByText(/Could not connect/)).toBeInTheDocument();
+    expect(useVotingStore.getState().choices).toEqual({});
     expect(
       screen.queryByRole('heading', { name: 'Unable to load voting' }),
     ).not.toBeInTheDocument();
