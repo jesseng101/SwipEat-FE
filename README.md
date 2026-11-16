@@ -1341,11 +1341,10 @@ This change depends on #46 and must follow it into `dev`; its draft PR targets
 
 ### Submit handoff to T13
 
-Submit Vote performs only the local `CONFIRM` transition. The confirmation handoff
-shows the read-only choices, a no-vote-sent message and Return to review. It has no
-network send action. T13 will replace this handoff with WF-05's required modal and
-explicit Confirm Submit / timeout / Check Status protocol. This PR does not claim
-that ballot submission or its confirmation modal is complete.
+T12 supplies the local `CONFIRM` transition and complete-ballot guard. T13 replaces
+its original read-only placeholder with the required WF-05 modal and explicit
+Confirm Submit / timeout / Check Status protocol documented below. Opening the
+modal or cancelling it still sends no ballot.
 
 ### Verification
 
@@ -1358,8 +1357,8 @@ setup and complete the deck through the T09 controls.
    and assign it again. Move that place to Passed and verify the assignment clears.
 3. Use only keyboard Tab/Enter/Space for Review controls. Check the pressed states
    and focused controls as the row changes groups. Try mobile and desktop widths.
-4. Refresh Review: choices and optional Super Like restore. Submit Vote and Return
-   to review must send zero ballot POSTs; all-Passed is allowed without a Super Like.
+4. Refresh Review: choices and optional Super Like restore. Open Submit Vote and
+   Cancel: both must send zero ballot POSTs; all-Passed is valid without a Super Like.
 5. During recovery/read-only/known unconfirmed state, Review must not mutate choices.
    Accepted/terminal states hide the editable Review. T11's combined lease tests
    and T13's actual submission/recovery flow remain their respective integrations.
@@ -1367,6 +1366,57 @@ setup and complete the deck through the T09 controls.
 Run `npm run lint`, `npm run build`, `npm run format:check` and `npm test`.
 Component/store tests cover AC-06.1..06.3 and AC-07.1..07.4, exact coverage for
 N=1/12/20, invalid state guards, draft restore and no network writes before Confirm.
+
+## Epic 3 Confirm Submit & recovery (T13, AB#98)
+
+Branch `feature/epic3-confirm-submit` starts at T12 head `6ace2b2` (PR #47),
+which itself depends on T09 #46. Keep the stacked diff scoped to T13; synchronize
+and retarget after its parent merges. BE contract v0.2.2 remains authoritative.
+
+- WF-05 is a native modal with Like/Pass counts, optional Super Like, an irreversible
+  warning and Cancel / Confirm Submit. Cancel, Escape and backdrop send nothing.
+  Focus starts on Cancel, stays inside the modal and returns to Submit on cancellation.
+- Only explicit Confirm starts one POST. Controls leave confirmation immediately;
+  repeated clicks cannot create a second request. Success/ALREADY_ACCEPTED locks the
+  own ballot, clears the draft and shows Submitted / Waiting with the shared roster.
+- Transport timeout (10 seconds), network/5xx or an invalid acknowledgment keeps
+  the complete ballot in `UNCONFIRMED`. Review remains read-only, including after
+  background recovery or ownership changes. Check Status never POSTs. Retry first
+  GETs `ballot/me`: Submitted locks without resending; Pending permits resending
+  the same captured ballot only. A failed GET never permits a resend.
+- A small `swipeat:vote-submit:<participantId>:<roundId>` marker stores deck identity
+  and a conflict flag only, never choices. The existing T10 draft still owns all
+  private ballot data. The marker prevents refresh from reopening uncertain choices;
+  acceptance, terminal state and explicit Leave clear it. Blocked storage warns that
+  unsent state may not survive refresh. No local marker ever proves acceptance.
+- A conflicting request displays the original authoritative locked state. An absent
+  or invalid original ballot permits Check Status only, never another POST.
+  Definitive ballot validation rejection permits correction; stale-deck errors block
+  the form and room/session/eligibility termination clears private state.
+- Late results are scoped to the participant session, round and deck. Unmount aborts
+  requests, and old results cannot replace Submitted, terminal or replacement scopes.
+
+### Verification and integration boundaries
+
+With both `VITE_USE_MOCK` and `VITE_ENABLE_EPIC3_VOTING` enabled, complete a deck,
+open Submit and check the summary and keyboard focus. Cancel/Escape/backdrop must
+send zero ballot requests. Confirm must lock after authoritative acceptance.
+For timeout/recovery fixtures use `mockVotingStore.configure` from the T03 mock
+instructions (`timeout`, `loseResponse`). Check Status must not send; Retry must
+check status before sending and retain the original choices. Keep the same fixture
+deck size across reloads; a changed deck intentionally invalidates a stored draft.
+
+Run lint, build, format and the Vitest suite. Tests cover confirmation/cancellation,
+10-second API timeout, double submits, uncertain status, equivalent retry, conflict,
+draft cleanup/refresh, ownership changes and stale results. Browser checks use Edge
+with MSW at 375px and desktop; they do not constitute physical-device or real-BE QA.
+
+Still pending integration: T11 #44's real two-tab lease/Submitted broadcast,
+#45's Submitted route observer refactor and BE #41's terminal socket delivery.
+This branch uses the existing shared store/observer and inline Submitted / Waiting
+handoff; it does not merge or reimplement those owners' pending PRs. T13 cannot be
+declared fully integrated until these combined flows are verified. The feature flag
+remains false by default; real-BE/staging acceptance belongs to T17/QA.
 
 ## Troubleshooting
 

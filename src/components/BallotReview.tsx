@@ -171,6 +171,7 @@ export function BallotReview({
       {showSubmit && (
         <button
           type="button"
+          data-review-submit
           disabled={disabled || !complete}
           onClick={() => {
             if (!disabled && complete) onSubmit();

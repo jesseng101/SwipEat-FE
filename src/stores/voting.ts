@@ -17,6 +17,7 @@ export type VotingPhase =
   | 'REVIEW'
   | 'CONFIRM'
   | 'SUBMITTING'
+  | 'UNCONFIRMED'
   | 'SUBMITTED'
   | 'ERROR'
   | 'TERMINATED'
@@ -43,6 +44,8 @@ interface VotingState {
   reconnecting: boolean;
   readOnly: boolean;
   draftStorageUnavailable: boolean;
+  checkingSubmission: boolean;
+  submissionConflict: boolean;
   activate: (scope: VotingScope) => void;
   recover: (scope: VotingScope, entry: VotingEntryDto, status?: VotingStatusDto) => void;
   status: (scope: VotingScope, snapshot: VotingStatusDto) => void;
@@ -84,6 +87,8 @@ const empty = {
   reconnecting: false,
   readOnly: false,
   draftStorageUnavailable: false,
+  checkingSubmission: false,
+  submissionConflict: false,
 };
 export function createVotingStore() {
   return create<VotingState>((set, get) => ({
@@ -136,10 +141,16 @@ export function createVotingStore() {
         roster = roster.map((p) =>
           p.participantId === scope.participantId ? { ...p, status: 'SUBMITTED' as const } : p,
         );
+      // An in-flight or unconfirmed POST keeps its phase whatever the ownership flag says: a
+      // reconnect must not turn an uncertain submission into an editable or read-only screen.
+      const keepUncertain =
+        sameDeck && !submitted && ['SUBMITTING', 'UNCONFIRMED'].includes(current.phase);
       set({
         entry: { ...entry, roster, myStatus: submitted ? 'SUBMITTED' : 'PENDING' },
         roster,
-        ...(sameDeck ? {} : privateEmpty),
+        ...(sameDeck
+          ? {}
+          : { ...privateEmpty, submissionConflict: false, checkingSubmission: false }),
         updatedAt: stale
           ? current.updatedAt
           : (snapshot?.updatedAt ?? (sameDeck ? current.updatedAt : null)),
@@ -148,16 +159,18 @@ export function createVotingStore() {
           : {}),
         phase: submitted
           ? 'SUBMITTED'
-          : current.readOnly
-            ? 'READ_ONLY'
-            : !sameDeck
-              ? 'SWIPE'
-              : ['LOADING', 'ERROR'].includes(current.phase)
-                ? current.cursor === entry.places.length
-                  ? 'REVIEW'
-                  : 'SWIPE'
-                : current.phase,
-        error: null,
+          : keepUncertain
+            ? current.phase
+            : current.readOnly
+              ? 'READ_ONLY'
+              : !sameDeck
+                ? 'SWIPE'
+                : ['LOADING', 'ERROR'].includes(current.phase)
+                  ? current.cursor === entry.places.length
+                    ? 'REVIEW'
+                    : 'SWIPE'
+                  : current.phase,
+        error: keepUncertain && current.phase === 'UNCONFIRMED' ? current.error : null,
       });
     },
     status: (scope, snapshot) => {
@@ -198,6 +211,8 @@ export function createVotingStore() {
       }
       set({
         ...privateEmpty,
+        checkingSubmission: false,
+        submissionConflict: current.submissionConflict,
         phase: 'SUBMITTED',
         error: null,
         acceptedBallot: ballot ?? current.acceptedBallot,
@@ -231,7 +246,8 @@ export function createVotingStore() {
       // deck/round/response errors block further local mutations until recovery.
       set({
         error,
-        ...(get().entry && isTransientVotingError(error, httpStatus)
+        ...((get().phase === 'UNCONFIRMED' && error === 'INVALID_RESPONSE') ||
+        (get().entry && isTransientVotingError(error, httpStatus))
           ? {}
           : { phase: 'ERROR' as const }),
       });
@@ -245,8 +261,19 @@ export function createVotingStore() {
       }
       // Preserve choices, cursor and Super Like. A later authoritative acceptance
       // still locks the vote; uncertain delivery never implies rejection/acceptance.
-      const retryable = isTransientVotingError(error, httpStatus) || error === 'INVALID_BALLOT';
-      set({ error, phase: retryable ? (current.readOnly ? 'READ_ONLY' : 'REVIEW') : 'ERROR' });
+      const uncertain =
+        isTransientVotingError(error, httpStatus) ||
+        ['INVALID_RESPONSE', 'ALREADY_SUBMITTED_CONFLICT'].includes(error);
+      set({
+        error,
+        phase: uncertain
+          ? 'UNCONFIRMED'
+          : error === 'INVALID_BALLOT'
+            ? current.readOnly
+              ? 'READ_ONLY'
+              : 'REVIEW'
+            : 'ERROR',
+      });
     },
     setConnection: (scope, reconnecting, recovering) => {
       if (get().scope === scope && get().phase !== 'TERMINATED') set({ reconnecting, recovering });
@@ -332,16 +359,24 @@ export function createVotingStore() {
     },
     submitting: () => {
       const s = get();
-      if (s.phase === 'CONFIRM' && !s.recovering && !s.reconnecting) set({ phase: 'SUBMITTING' });
+      if (
+        s.phase === 'CONFIRM' &&
+        !s.readOnly &&
+        !s.recovering &&
+        !s.reconnecting &&
+        s.entry &&
+        isCompleteBallot(s.entry, s.choices, s.superLikePlaceId)
+      )
+        set({ phase: 'SUBMITTING', error: null });
     },
     setReadOnly: (value) => {
       const s = get();
       if (['SUBMITTED', 'TERMINATED'].includes(s.phase)) return;
-      // An in-flight POST must not change phase, but the flag is kept: if the request fails,
-      // submitFailed() returns to READ_ONLY instead of an editable REVIEW (two tabs editing).
-      // A blocking ERROR must not be unlocked (or hidden) by an ownership change;
-      // recover() applies the flag once the error is resolved.
-      if (s.phase === 'ERROR' || s.phase === 'SUBMITTING') {
+      // A blocking ERROR must not be unlocked (or hidden) by an ownership change, and an in-flight
+      // or unconfirmed POST must not change phase. The flag is kept: if the request fails,
+      // submitFailed() returns to READ_ONLY instead of an editable REVIEW (two tabs editing),
+      // and recover() applies the flag once the error is resolved.
+      if (['ERROR', 'SUBMITTING', 'UNCONFIRMED'].includes(s.phase)) {
         set({ readOnly: value });
         return;
       }
