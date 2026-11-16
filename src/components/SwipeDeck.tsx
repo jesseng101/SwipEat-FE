@@ -185,9 +185,7 @@ export function SwipeDeck({
           data-testid="swipe-pass"
           data-swipe-action
           disabled={locked}
-          onClick={(e) => {
-            if (e.detail <= 1) choose('PASS');
-          }}
+          onClick={() => choose('PASS')}
           className="min-h-12 flex-1 rounded-xl border border-line px-4 font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Pass
@@ -197,9 +195,7 @@ export function SwipeDeck({
           data-testid="swipe-undo"
           data-swipe-action
           disabled={locked || !canUndo}
-          onClick={(e) => {
-            if (e.detail <= 1) undo();
-          }}
+          onClick={undo}
           className="min-h-12 rounded-xl border border-line px-4 font-semibold text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Undo
@@ -209,9 +205,7 @@ export function SwipeDeck({
           data-testid="swipe-like"
           data-swipe-action
           disabled={locked}
-          onClick={(e) => {
-            if (e.detail <= 1) choose('LIKE');
-          }}
+          onClick={() => choose('LIKE')}
           className="min-h-12 flex-1 rounded-xl bg-brand-800 px-4 font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Like

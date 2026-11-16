@@ -70,6 +70,14 @@ describe('T12 Review & Finalize', () => {
     expect(rows('Passed places')).toEqual(all.filter((_, i) => i % 2 === 1).map((p) => p.placeId));
     expect(new Set([...rows('Liked places'), ...rows('Passed places')]).size).toBe(size);
   });
+  it('keeps the visible text of every action inside its accessible name (WCAG 2.5.3)', () => {
+    setup();
+    const buttons = screen.getAllByRole('button').filter((b) => b.hasAttribute('aria-label'));
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) {
+      expect(button.getAttribute('aria-label')).toContain(button.textContent!.trim());
+    }
+  });
   it('moves a toggled row in deck order and restores focus to the same logical control', () => {
     setup();
     toggle(2).focus();

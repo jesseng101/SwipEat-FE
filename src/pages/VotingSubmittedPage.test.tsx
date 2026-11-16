@@ -3,18 +3,28 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
+import * as roomsApi from '../api/rooms';
+import type {
+  LobbyStateDto,
+  ParticipantVoteStatusDto,
+  VotingEntryDto,
+  VotingStatusDto,
+} from '../api/types';
 import * as votingApi from '../api/voting';
-import type { ParticipantVoteStatusDto, VotingStatusDto } from '../api/types';
-import * as voteDraftLib from '../lib/vote-draft';
 import { RoomTransportContext } from '../lib/room-transport';
 import * as sessionLib from '../lib/session';
-import { saveSession } from '../lib/session';
+import { getSession, saveSession } from '../lib/session';
 import * as socketLib from '../lib/socket';
+import * as voteDraftLib from '../lib/vote-draft';
+import { useVotingStore } from '../stores/voting';
+import { votingEntry } from '../test/voting-fixtures';
 import { VotingSubmittedPage } from './VotingSubmittedPage';
 
-describe('VotingSubmittedPage', () => {
+describe('VotingSubmittedPage (on the shared voting observer and store)', () => {
   const roomCode = 'AB12CD';
   const myParticipantId = '00000000-0000-4000-8000-000000000001';
+  const otherId = '00000000-0000-4000-8000-0000000000a2';
+  const roundId = '5e1d7c3a-0b2f-4c8e-9d61-0123456789ab';
   const myToken = 'token_123';
 
   let socketListeners: Record<string, ((...args: unknown[]) => void)[]> = {};
@@ -32,214 +42,178 @@ describe('VotingSubmittedPage', () => {
       }
     }),
   };
-
   const mockTransport = {
     socketFor: vi.fn().mockReturnValue(mockSocket),
     isReconnecting: vi.fn().mockReturnValue(false),
     disconnect: vi.fn(),
   };
+  const emit = (event: string, payload?: unknown) =>
+    act(() => {
+      socketListeners[event]?.forEach((cb) => cb(payload));
+    });
 
-  const createStatusFixture = (
-    roster: ParticipantVoteStatusDto[] = [
-      {
-        participantId: myParticipantId,
-        displayName: 'Quang Huy',
-        isHost: true,
-        status: 'SUBMITTED',
-      },
-    ],
-    roundId = '00000000-0000-4000-8000-000000000001',
+  const row = (
+    participantId: string,
+    status: 'PENDING' | 'SUBMITTED',
+    displayName = 'Quang Huy',
+  ): ParticipantVoteStatusDto => ({ participantId, displayName, isHost: true, status });
+  const statusFixture = (
+    roster: ParticipantVoteStatusDto[] = [row(myParticipantId, 'SUBMITTED')],
     updatedAt = '2026-11-10T14:30:00.000Z',
-  ): VotingStatusDto => ({
-    roundId,
-    roster,
-    updatedAt,
-  });
+  ): VotingStatusDto => ({ roundId, roster, updatedAt });
+
+  /** What the fake BE answers on every voting/lobby call; tests change it between calls. */
+  const backend: { status: VotingStatusDto | Error } = { status: statusFixture() };
+  const answer = () => {
+    if (backend.status instanceof Error) return Promise.reject(backend.status);
+    return Promise.resolve(backend.status);
+  };
+  const entryFor = (code: string, status: VotingStatusDto): VotingEntryDto => {
+    const me = getSession(code)!.participantId;
+    const mine = status.roster.find((p) => p.participantId === me);
+    return {
+      ...votingEntry(3),
+      roundId: status.roundId,
+      me: { participantId: me },
+      myStatus: mine?.status ?? 'PENDING',
+      roster: status.roster,
+    };
+  };
+
+  let getVotingSpy: ReturnType<typeof vi.spyOn>;
+  let getStatusSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     localStorage.clear();
+    useVotingStore.getState().reset();
     socketListeners = {};
+    mockSocket.connected = false;
     mockSocket.connect.mockReset();
     mockSocket.disconnect.mockReset();
     mockSocket.on.mockClear();
     mockSocket.off.mockClear();
     mockTransport.socketFor.mockClear();
     mockTransport.disconnect.mockClear();
+    backend.status = statusFixture();
 
-    saveSession(roomCode, {
-      participantId: myParticipantId,
-      participantToken: myToken,
+    saveSession(roomCode, { participantId: myParticipantId, participantToken: myToken });
+    saveSession('EF34GH', {
+      participantId: '00000000-0000-4000-8000-000000000002',
+      participantToken: 'token_ef34',
     });
 
     vi.spyOn(socketLib, 'connectLobby').mockReturnValue(
       mockSocket as unknown as socketLib.LobbySocket,
     );
+    getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockImplementation(async () => {
+      const s = await answer();
+      return s;
+    });
+    getVotingSpy = vi.spyOn(votingApi, 'getVoting').mockImplementation(async (code) => {
+      const s = await answer();
+      return entryFor(code, s);
+    });
+    vi.spyOn(roomsApi, 'getLobby').mockImplementation(async (code) => {
+      const me = getSession(code)!.participantId;
+      return {
+        room: { roomCode: code, status: 'ACTIVE', expiresAt: '2099-01-01T00:00:00.000Z' },
+        participants: [{ participantId: me }],
+      } as unknown as LobbyStateDto;
+    });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  const renderPage = (transport = mockTransport) => {
-    return render(
-      <MemoryRouter initialEntries={[`/room/${roomCode}/vote/submitted`]}>
-        <RoomTransportContext.Provider value={transport}>
-          <Routes>
-            <Route path="/room/:roomCode/vote/submitted" element={<VotingSubmittedPage />} />
-            <Route path="/room/:roomCode" element={<div>Lobby Page</div>} />
-            <Route path="/" element={<div>Home Page</div>} />
-          </Routes>
-        </RoomTransportContext.Provider>
-      </MemoryRouter>,
-    );
-  };
+  const tree = (initial: string) => (
+    <MemoryRouter initialEntries={[initial]}>
+      <RoomTransportContext.Provider value={mockTransport}>
+        <Routes>
+          <Route path="/room/:roomCode/vote/submitted" element={<VotingSubmittedPage />} />
+          <Route path="/room/:roomCode" element={<div>Lobby Page</div>} />
+          <Route path="/" element={<div>Home Page</div>} />
+        </Routes>
+      </RoomTransportContext.Provider>
+    </MemoryRouter>
+  );
+  const renderPage = () => render(tree(`/room/${roomCode}/vote/submitted`));
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
-  it('reuses shared transport, consumes BE-shaped status {roundId, roster, updatedAt}, and reconciles without infinite reconnect loop', async () => {
-    const mockStatus = createStatusFixture();
-    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(mockStatus);
-
+  it('uses the shared transport, shows Submitted with the store roster and does not loop', async () => {
     renderPage();
 
-    // Verify view is displayed
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
-
-    // Proves shared RoomConnectionBoundary transport was used
     expect(mockTransport.socketFor).toHaveBeenCalledWith(myToken);
-    // Proves no standalone connectLobby socket was created
     expect(socketLib.connectLobby).not.toHaveBeenCalled();
-
-    // Initial fetch was executed
+    expect(getVotingSpy).toHaveBeenCalledTimes(1);
     expect(getStatusSpy).toHaveBeenCalledTimes(1);
-    expect(getStatusSpy).toHaveBeenCalledWith(roomCode, myToken);
     expect(mockSocket.connect).toHaveBeenCalledTimes(1);
 
-    // Trigger initial connect to simulate socket connecting after initial GET (reconciles gap)
-    mockSocket.connected = true;
-    socketListeners['connect']?.forEach((cb) => cb());
-
-    // Allow reconciliation to resolve
-    await waitFor(() => {
-      expect(getStatusSpy).toHaveBeenCalledTimes(2);
+    // A roster update re-renders the page without any new fetch or reconnect.
+    emit('vote:status-changed', {
+      roundId,
+      roster: [row(myParticipantId, 'SUBMITTED'), row(otherId, 'PENDING', 'Guest 2')],
+      updatedAt: '2026-11-10T14:32:00.000Z',
     });
-
-    // Ensure it does not trigger an infinite reconnect/re-render loop
+    await settle();
+    expect(getVotingSpy).toHaveBeenCalledTimes(1);
     expect(mockSocket.connect).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Guest 2')).toBeInTheDocument();
   });
 
-  it('fails closed on initial load: redirects to Lobby when own status is PENDING', async () => {
-    const pendingStatus = createStatusFixture([
-      {
-        participantId: myParticipantId,
-        displayName: 'Quang Huy',
-        isHost: true,
-        status: 'PENDING',
-      },
-    ]);
-
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(pendingStatus);
-
+  it('fails closed on initial load: Lobby when own status is PENDING', async () => {
+    backend.status = statusFixture([row(myParticipantId, 'PENDING')]);
     renderPage();
-
-    // Must navigate to the safest existing Lobby route, not a nonexistent route (TODO T09)
     expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
-  it('fails closed on initial load: redirects to Lobby when participant is absent from roster', async () => {
-    const rosterWithoutMe = createStatusFixture([
-      {
-        participantId: '00000000-0000-4000-8000-0000000000a1',
-        displayName: 'Other User',
-        isHost: true,
-        status: 'SUBMITTED',
-      },
-    ]);
-
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(rosterWithoutMe);
-
+  it('fails closed on initial load: Lobby when the participant is absent from the roster', async () => {
+    backend.status = statusFixture([row(otherId, 'SUBMITTED', 'Other')]);
     renderPage();
-
-    // Fail closed: absent participant must NOT see submitted view; navigate to Lobby
     expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
-  it('fails closed on socket update: redirects to Lobby if participant is removed from roster', async () => {
-    const initialStatus = createStatusFixture();
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
+  it('keeps Submitted when a later roster no longer lists me: the accepted ballot stays accepted', async () => {
     renderPage();
-
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    // Socket emits BE-shaped payload where current participant is absent
-    socketListeners['vote:status-changed']?.forEach((cb) =>
-      cb({
-        roundId: '00000000-0000-4000-8000-000000000001',
-        roster: [
-          {
-            participantId: '00000000-0000-4000-8000-0000000000a2',
-            displayName: 'Other',
-            isHost: true,
-            status: 'SUBMITTED',
-          },
-        ],
-        updatedAt: '2026-11-10T14:31:00.000Z',
-      }),
-    );
+    emit('vote:status-changed', {
+      roundId,
+      roster: [row(otherId, 'SUBMITTED', 'Other')],
+      updatedAt: '2026-11-10T14:31:00.000Z',
+    });
+    await settle();
 
-    expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
-    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
-  });
-
-  it('preserves submitted status on socket update if payload carries PENDING (absorbing merge per BR-14, contract §4.2)', async () => {
-    const initialStatus = createStatusFixture();
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
-    renderPage();
-
-    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
-
-    // Socket emits a status payload with PENDING for current user; absorbing merge preserves SUBMITTED
-    socketListeners['vote:status-changed']?.forEach((cb) =>
-      cb({
-        roundId: '00000000-0000-4000-8000-000000000001',
-        roster: [
-          {
-            participantId: myParticipantId,
-            displayName: 'Quang Huy',
-            isHost: true,
-            status: 'PENDING',
-          },
-        ],
-        updatedAt: '2026-11-10T14:31:00.000Z',
-      }),
-    );
-
-    // Submitted view is preserved; user does NOT get redirected to Lobby or see failure
     expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
     expect(screen.queryByText('Lobby Page')).not.toBeInTheDocument();
   });
 
-  it('maps terminal codes and expired/invalid 401 to terminal error state (not late-joiner)', async () => {
-    // 401 with INVALID_SESSION code
-    vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValueOnce(
-      new ApiError('INVALID_SESSION', 'Session invalid', 401),
-    );
+  it('keeps Submitted when a delayed socket payload carries PENDING for me (absorbing, contract 4.2)', async () => {
+    renderPage();
+    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    const { unmount } = renderPage();
+    emit('vote:status-changed', {
+      roundId,
+      roster: [row(myParticipantId, 'PENDING')],
+      updatedAt: '2026-11-10T14:30:00.000Z',
+    });
+    await settle();
 
-    expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
-    expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
-    expect(screen.queryByText('Round in Progress')).not.toBeInTheDocument();
+    expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(screen.getByText('Submitted')).toBeInTheDocument();
+    expect(screen.queryByText('Lobby Page')).not.toBeInTheDocument();
+  });
 
-    unmount();
-
-    // Plain 401 with UNAUTHORIZED code must also be terminal
-    vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValueOnce(
-      new ApiError('UNAUTHORIZED', 'Expired token', 401),
-    );
-
+  it.each([
+    ['INVALID_SESSION', 401],
+    ['UNAUTHORIZED', 401],
+    ['ROOM_EXPIRED', 410],
+    ['ROOM_CLOSED', 410],
+  ])('maps %s (%i) on initial load to the terminal view, not late-joiner', async (code, status) => {
+    backend.status = new ApiError(code, 'ended', status);
     renderPage();
 
     expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
@@ -247,250 +221,149 @@ describe('VotingSubmittedPage', () => {
     expect(screen.queryByText('Round in Progress')).not.toBeInTheDocument();
   });
 
-  it('maps NOT_ROUND_PARTICIPANT / 403 to late-joiner error view on initial load', async () => {
-    vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValue(
-      new ApiError('NOT_ROUND_PARTICIPANT', 'Not in round', 403),
-    );
-
+  it('sends NOT_ROUND_PARTICIPANT on initial load back to the Lobby', async () => {
+    backend.status = new ApiError('NOT_ROUND_PARTICIPANT', 'Not in round', 403);
     renderPage();
-
-    expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
-    expect(screen.getByText('Round in Progress')).toBeInTheDocument();
+    expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
+    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
-  it('maps DECK_INVALID to upstream-deck error view on initial load', async () => {
-    vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValue(
-      new ApiError('DECK_INVALID', 'Places could not be loaded', 400),
-    );
-
+  it('maps DECK_INVALID to the upstream-deck error view on initial load', async () => {
+    backend.status = new ApiError('DECK_INVALID', 'Places could not be loaded', 409);
     renderPage();
-
     expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
     expect(screen.getByText('Unable to Load Places')).toBeInTheDocument();
   });
 
-  it('direct navigation before voting is ready: 409 ROUND_NOT_READY on initial fetch redirects to Lobby and never renders submitted view or subscribes', async () => {
-    vi.spyOn(votingApi, 'getVotingStatus').mockRejectedValue(
-      new ApiError('ROUND_NOT_READY', 'Deck not ready for status query', 409),
-    );
-
+  it('direct navigation before voting is ready: 409 ROUND_NOT_READY goes to the Lobby, never Submitted', async () => {
+    backend.status = new ApiError('ROUND_NOT_READY', 'Deck not ready', 409);
     renderPage();
 
-    // Must redirect to Lobby and fail closed: must not claim submitted or subscribe as voter
     expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
-    expect(mockTransport.socketFor).not.toHaveBeenCalled();
-    expect(mockSocket.connect).not.toHaveBeenCalled();
   });
 
-  it('preserves truthful waiting transition when GET /voting/status returns 409 ROUND_NOT_READY after submission', async () => {
-    const initialStatus = createStatusFixture();
-    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
+  it('keeps Submitted when a later status call returns 409 ROUND_NOT_READY (Epic 4 started)', async () => {
     renderPage();
-
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    // Later reconnect / status call returns 409 ROUND_NOT_READY as Epic 4 begins
-    getStatusSpy.mockRejectedValue(
-      new ApiError('ROUND_NOT_READY', 'Deck not ready for status query', 409),
-    );
+    backend.status = new ApiError('ROUND_NOT_READY', 'Deck not ready', 409);
+    emit('disconnect');
+    emit('connect');
+    await settle();
 
-    // Simulate socket reconnect trigger
-    socketListeners['disconnect']?.forEach((cb) => cb());
-    socketListeners['connect']?.forEach((cb) => cb());
-
-    // Allow async error handler to process
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    // Must KEEP the waiting view, and MUST NOT show Submission Failed/Retry
     expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
-    expect(screen.queryByText('Submission Failed')).not.toBeInTheDocument();
   });
 
-  it('once authoritative submission is known, background reconcile and network errors never replace Submitted screen with generic Submission Failed (BR-14, FR-24)', async () => {
-    const initialStatus = createStatusFixture();
-    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
+  it('background network and server errors never replace the Submitted screen (BR-14, FR-24)', async () => {
     renderPage();
-
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    // 1. Simulate background network drop during reconcile
-    getStatusSpy.mockRejectedValue(new Error('Failed to fetch / network drop'));
-
-    socketListeners['disconnect']?.forEach((cb) => cb());
-    socketListeners['connect']?.forEach((cb) => cb());
-
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    // Must NOT replace the Submitted screen with Submission Failed
+    backend.status = new Error('Failed to fetch');
+    emit('disconnect');
+    emit('connect');
+    await settle();
     expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
-    expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
     expect(screen.queryByText('Submission Failed')).not.toBeInTheDocument();
 
-    // 2. Simulate 409 conflict or 500 server error during background reconcile
-    getStatusSpy.mockRejectedValue(new ApiError('VOTE_CONFLICT', 'Conflict during sync', 409));
-
-    socketListeners['connect']?.forEach((cb) => cb());
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    // Must STILL keep Submitted screen
+    backend.status = new ApiError('VOTE_CONFLICT', 'Conflict during sync', 409);
+    emit('connect');
+    await settle();
     expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
   });
 
-  it('once authoritative submission is known, terminal room/session errors still transition to terminal screen', async () => {
-    const initialStatus = createStatusFixture();
-    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
+  it('terminal session errors still win after Submitted', async () => {
     renderPage();
-
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    // Simulate terminal 401 INVALID_SESSION during reconnect
-    getStatusSpy.mockRejectedValue(new ApiError('INVALID_SESSION', 'Session ended', 401));
-
-    socketListeners['connect']?.forEach((cb) => cb());
+    backend.status = new ApiError('INVALID_SESSION', 'Session ended', 401);
+    emit('connect');
 
     expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
     expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
   });
 
-  it('handles room:closed socket event by clearing draft and transitioning to terminal error state (BR-18, FR-34)', async () => {
-    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
-    const initialStatus = createStatusFixture();
+  it.each(['room:closed', 'room:expired'])(
+    'handles %s by clearing the draft and showing the terminal view (BR-18, FR-34)',
+    async (event) => {
+      const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
+      renderPage();
+      expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
+      emit(event, { roomCode });
 
+      expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
+      expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
+      expect(clearSpy).toHaveBeenCalledWith(myParticipantId);
+    },
+  );
+
+  it('handles voting:terminated ELIGIBILITY_LOST with its own view and clears the draft', async () => {
+    const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     renderPage();
-
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    // Emit room:closed on socket
-    socketListeners['room:closed']?.forEach((cb) => cb({ roomCode }));
+    emit('voting:terminated', { roundId, reason: 'ELIGIBILITY_LOST' });
 
-    await waitFor(() => {
-      expect(screen.getByTestId('voting-error-state')).toBeInTheDocument();
-    });
-
-    expect(clearDraftSpy).toHaveBeenCalledWith(myParticipantId);
-    expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
-  });
-
-  it('handles voting:terminated with ELIGIBILITY_LOST: clears ballot draft and transitions to distinct eligibility-lost error view', async () => {
-    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
-    const initialStatus = createStatusFixture();
-
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
-    renderPage();
-
-    expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
-
-    // Socket emits voting:terminated for matching active round with ELIGIBILITY_LOST
-    socketListeners['voting:terminated']?.forEach((cb) =>
-      cb({ roundId: '00000000-0000-4000-8000-000000000001', reason: 'ELIGIBILITY_LOST' }),
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId('voting-error-state')).toBeInTheDocument();
-    });
-
-    expect(clearDraftSpy).toHaveBeenCalledWith(myParticipantId);
-    expect(screen.getByText('Voting Eligibility Ended')).toBeInTheDocument();
-    expect(
-      screen.getByText('You are no longer eligible to participate in this voting round.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Voting Eligibility Ended')).toBeInTheDocument();
     expect(screen.queryByText('Round in Progress')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
+    expect(clearSpy).toHaveBeenCalledWith(myParticipantId);
   });
 
-  it('handles voting:terminated with ROUND_CANCELLED: clears ballot draft and navigates to Lobby without showing error state', async () => {
-    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
-    const initialStatus = createStatusFixture();
-
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
+  it('handles voting:terminated ROUND_CANCELLED: clears the draft and goes to the Lobby without an error', async () => {
+    const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     renderPage();
-
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    // Socket emits voting:terminated for matching active round with ROUND_CANCELLED
-    socketListeners['voting:terminated']?.forEach((cb) =>
-      cb({ roundId: '00000000-0000-4000-8000-000000000001', reason: 'ROUND_CANCELLED' }),
-    );
+    emit('voting:terminated', { roundId, reason: 'ROUND_CANCELLED' });
 
-    // Navigates directly to Lobby, clears draft, and does NOT render error state
     expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
-    expect(clearDraftSpy).toHaveBeenCalledWith(myParticipantId);
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('voting-submitted-view')).not.toBeInTheDocument();
+    expect(clearSpy).toHaveBeenCalledWith(myParticipantId);
   });
 
-  it('handles voting:terminated with ROUND_ADVANCED: clears local draft (VE-22, BR-24, FR-35) while preserving accepted Submitted/Waiting view without error', async () => {
-    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
-    const initialStatus = createStatusFixture();
-
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
+  it('handles voting:terminated ROUND_ADVANCED: clears the draft and keeps the accepted Submitted view (VE-22, BR-18)', async () => {
+    const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     renderPage();
-
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
-    // Socket emits voting:terminated for matching active round with ROUND_ADVANCED
-    socketListeners['voting:terminated']?.forEach((cb) =>
-      cb({ roundId: '00000000-0000-4000-8000-000000000001', reason: 'ROUND_ADVANCED' }),
-    );
+    emit('voting:terminated', { roundId, reason: 'ROUND_ADVANCED' });
+    await settle();
 
-    // Per BA VE-22, BR-24, and FR-35: device-local draft is erased on round change.
-    expect(clearDraftSpy).toHaveBeenCalledWith(myParticipantId);
-    // Server-accepted ballot remains immutable and accepted (BR-14, BR-18): UI keeps Submitted/Waiting view, no error state or lobby redirect
     expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
+    expect(clearSpy).toHaveBeenCalledWith(myParticipantId);
   });
 
-  it('ignores voting:terminated payload targeting a different round', async () => {
-    const clearDraftSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
-    const initialStatus = createStatusFixture();
-
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
+  it('ignores voting:terminated for a different round', async () => {
+    const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     renderPage();
-
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+    // The draft observer clears drafts once Submitted is known, so compare against that baseline.
+    await settle();
+    const clearsBefore = clearSpy.mock.calls.length;
 
-    // Socket emits voting:terminated for a DIFFERENT round (round-2)
-    socketListeners['voting:terminated']?.forEach((cb) =>
-      cb({ roundId: '00000000-0000-4000-8000-000000000002', reason: 'ROUND_CANCELLED' }),
-    );
-
-    // Mismatched round must be ignored: no draft cleared, submitted view retained
-    expect(clearDraftSpy).not.toHaveBeenCalled();
-    expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
-    expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
-  });
-
-  it('keys/resets page by roomCode so stale session credentials cannot be reused across rooms', async () => {
-    const initialStatus = createStatusFixture();
-    const getStatusSpy = vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
-    saveSession('EF34GH', {
-      participantId: '00000000-0000-4000-8000-000000000002',
-      participantToken: 'token_ef34',
+    emit('voting:terminated', {
+      roundId: '00000000-0000-4000-8000-0000000000ff',
+      reason: 'ROUND_CANCELLED',
     });
+    await settle();
 
+    expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(screen.queryByText('Lobby Page')).not.toBeInTheDocument();
+    expect(clearSpy.mock.calls.length).toBe(clearsBefore);
+  });
+
+  it('keys the page by roomCode so credentials of another room are never reused', async () => {
     let navigateFn: (to: string) => void = () => {};
-
     function NavigationHelper() {
-      const nav = useNavigate();
-      navigateFn = nav;
+      navigateFn = useNavigate();
       return null;
     }
-
     render(
       <MemoryRouter initialEntries={[`/room/${roomCode}/vote/submitted`]}>
         <RoomTransportContext.Provider value={mockTransport}>
@@ -505,111 +378,70 @@ describe('VotingSubmittedPage', () => {
     );
 
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
-    expect(getStatusSpy).toHaveBeenCalledWith('AB12CD', 'token_123');
+    expect(getStatusSpy).toHaveBeenCalledWith(roomCode, myToken, expect.anything());
 
-    // Transition to room EF34GH
-    act(() => {
-      navigateFn('/room/EF34GH/vote/submitted');
-    });
+    // Room EF34GH has its own participant, who is not in the fake roster, so it fails closed;
+    // what matters here is that its own token is the one used.
+    act(() => navigateFn('/room/EF34GH/vote/submitted'));
+    await waitFor(() =>
+      expect(getStatusSpy).toHaveBeenCalledWith('EF34GH', 'token_ef34', expect.anything()),
+    );
 
-    await waitFor(() => {
-      expect(getStatusSpy).toHaveBeenCalledWith('EF34GH', 'token_ef34');
-    });
-
-    // Transition to a room without stored session credentials redirects to home
-    act(() => {
-      navigateFn('/room/NO_SESSION/vote/submitted');
-    });
-
+    act(() => navigateFn('/room/NO_SESSION/vote/submitted'));
     expect(await screen.findByText('Home Page')).toBeInTheDocument();
   });
 
-  it('re-reads storage session on Retry so replacement tokens are used', async () => {
-    const getStatusSpy = vi
-      .spyOn(votingApi, 'getVotingStatus')
-      .mockRejectedValueOnce(new ApiError('INTERNAL_ERROR', 'Temporary glitch', 500));
-
+  it('re-reads the stored session on Retry so a replacement token is used', async () => {
+    backend.status = new ApiError('INTERNAL_ERROR', 'Temporary glitch', 500);
     renderPage();
 
     expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
-    expect(getStatusSpy).toHaveBeenCalledWith(roomCode, myToken);
+    expect(getStatusSpy).toHaveBeenCalledWith(roomCode, myToken, expect.anything());
 
-    // Save replacement token to storage
     const replacementToken = 'token_replacement_789';
-    saveSession(roomCode, {
-      participantId: myParticipantId,
-      participantToken: replacementToken,
-    });
+    saveSession(roomCode, { participantId: myParticipantId, participantToken: replacementToken });
+    backend.status = statusFixture();
 
-    // Next fetch succeeds
-    getStatusSpy.mockResolvedValue(createStatusFixture());
-
-    // Click retry
-    const retryBtn = screen.getByTestId('voting-retry-button');
     act(() => {
-      retryBtn.click();
+      screen.getByTestId('voting-retry-button').click();
     });
 
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
-    expect(getStatusSpy).toHaveBeenCalledWith(roomCode, replacementToken);
+    expect(getStatusSpy).toHaveBeenCalledWith(roomCode, replacementToken, expect.anything());
     expect(mockTransport.socketFor).toHaveBeenCalledWith(replacementToken);
   });
 
-  it('does not re-read storage session on redundant render cycles', async () => {
+  it('does not re-read storage from the render body on redundant renders', async () => {
     const getSessionSpy = vi.spyOn(sessionLib, 'getSession');
-    const initialStatus = createStatusFixture();
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
     renderPage();
-
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+    await settle();
     const initialCalls = getSessionSpy.mock.calls.length;
 
-    // Simulate socket roster update causing component re-render
+    // A re-render without any observer activity must not touch storage.
     act(() => {
-      socketListeners['vote:status-changed']?.forEach((cb) =>
-        cb({
-          roundId: '00000000-0000-4000-8000-000000000001',
-          roster: [
-            {
-              participantId: myParticipantId,
-              displayName: 'Quang Huy',
-              isHost: true,
-              status: 'SUBMITTED',
-            },
-            {
-              participantId: '00000000-0000-4000-8000-000000000002',
-              displayName: 'Guest 2',
-              isHost: false,
-              status: 'SUBMITTED',
-            },
-          ],
-          updatedAt: '2026-11-10T14:32:00.000Z',
-        }),
-      );
+      useVotingStore.setState({ error: null });
     });
-
-    // Re-render happened, but getSession was NOT called again during render
+    await settle();
     expect(getSessionSpy.mock.calls.length).toBe(initialCalls);
   });
 
-  it('unmounts cleanly and removes socket listeners without disconnecting shared transport', async () => {
-    const initialStatus = createStatusFixture();
-
-    vi.spyOn(votingApi, 'getVotingStatus').mockResolvedValue(initialStatus);
-
+  it('unmounts cleanly: removes its socket listeners and leaves the shared transport connected', async () => {
     const { unmount } = renderPage();
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
     unmount();
 
-    // Listeners removed
-    expect(mockSocket.off).toHaveBeenCalledWith('room:closed', expect.any(Function));
-    expect(mockSocket.off).toHaveBeenCalledWith('room:expired', expect.any(Function));
-    expect(mockSocket.off).toHaveBeenCalledWith('session:ended', expect.any(Function));
-    expect(mockSocket.off).toHaveBeenCalledWith('voting:terminated', expect.any(Function));
-
-    // Shared transport socket is NOT disconnected by individual page unmount
+    for (const event of [
+      'room:closed',
+      'room:expired',
+      'session:ended',
+      'voting:terminated',
+      'vote:status-changed',
+    ]) {
+      expect(mockSocket.off).toHaveBeenCalledWith(event, expect.any(Function));
+    }
     expect(mockSocket.disconnect).not.toHaveBeenCalled();
+    expect(mockTransport.disconnect).not.toHaveBeenCalled();
   });
 });

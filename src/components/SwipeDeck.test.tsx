@@ -136,18 +136,30 @@ describe('SwipeDeck (T09)', () => {
     fireEvent.keyDown(screen.getByTestId('swipe-deck'), { key: 'ArrowRight' });
     expect(onChoose).not.toHaveBeenCalled();
   });
-  it('preserves keyboard focus between cards and ignores held keys and second double-click', () => {
+  it('preserves keyboard focus between cards, ignores held keys and a repeated click on the same card', () => {
     const { onChoose, rerender } = setup();
     const like = screen.getByTestId('swipe-like');
     like.focus();
     fireEvent.click(like, { detail: 1 });
+    // A second click on the same card (double click) is consumed once.
+    fireEvent.click(like, { detail: 2 });
+    expect(onChoose).toHaveBeenCalledTimes(1);
     rerender({ place: places[1]!, index: 1, canUndo: true });
     expect(screen.getByTestId('swipe-like')).toHaveFocus();
-    fireEvent.click(like, { detail: 2 });
     fireEvent.keyDown(like, { key: 'ArrowRight', repeat: true });
     expect(onChoose).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(like, { key: 'ArrowLeft' });
     expect(onChoose.mock.calls).toEqual([['LIKE'], ['PASS']]);
+  });
+  it('accepts rapid taps on consecutive cards: browsers raise click detail for taps in the same spot', () => {
+    const { onChoose, rerender } = setup();
+    const like = screen.getByTestId('swipe-like');
+    fireEvent.click(like, { detail: 1 });
+    rerender({ place: places[1]!, index: 1, canUndo: true });
+    fireEvent.click(like, { detail: 2 });
+    rerender({ place: places[2]!, index: 2, canUndo: true });
+    fireEvent.click(like, { detail: 3 });
+    expect(onChoose).toHaveBeenCalledTimes(3);
   });
   it('does not turn a vertical drag or right mouse button into a vote', () => {
     const { onChoose } = setup();

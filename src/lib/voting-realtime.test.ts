@@ -247,6 +247,64 @@ describe('T03 voting realtime lifecycle', () => {
     });
     expect(store.getState().termination).toBe('ELIGIBILITY_LOST');
   });
+  it('reports every current-round termination and keeps a Submitted voter on ROUND_ADVANCED', async () => {
+    const onTerminated = vi.fn();
+    const store = createVotingStore();
+    observers.push(
+      watchVoting({
+        roomCode: 'FIVE00',
+        session,
+        store,
+        useMock: false,
+        socket: socket as unknown as LobbySocket,
+        onTerminated,
+      }),
+    );
+    await waitFor(() => expect(store.getState().phase).toBe('SWIPE'));
+    await waitFor(() => expect(store.getState().recovering).toBe(false));
+
+    // Not submitted: the round advancing ends the vote.
+    socket.server('voting:terminated', {
+      roundId: votingEntry().roundId,
+      reason: 'ROUND_ADVANCED',
+    });
+    expect(store.getState().phase).toBe('TERMINATED');
+    expect(onTerminated).toHaveBeenCalledWith('ROUND_ADVANCED');
+
+    // Submitted: an accepted ballot stays accepted (BR-18), so the Submitted view is kept.
+    const submitted = createVotingStore();
+    observers.push(
+      watchVoting({
+        roomCode: 'FIVE00',
+        session,
+        store: submitted,
+        useMock: false,
+        socket: socket as unknown as LobbySocket,
+        onTerminated,
+      }),
+    );
+    await waitFor(() => expect(submitted.getState().phase).toBe('SWIPE'));
+    await waitFor(() => expect(submitted.getState().recovering).toBe(false));
+    submitted.getState().accept(submitted.getState().scope!);
+    onTerminated.mockClear();
+    socket.server('voting:terminated', {
+      roundId: votingEntry().roundId,
+      reason: 'ROUND_ADVANCED',
+    });
+    expect(submitted.getState().phase).toBe('SUBMITTED');
+    expect(onTerminated).toHaveBeenCalledWith('ROUND_ADVANCED');
+  });
+  it('treats any 401 as a terminated session', async () => {
+    const { store, observer } = await open();
+    server.use(
+      http.get(api, () =>
+        HttpResponse.json({ error: { code: 'UNAUTHORIZED', message: 'x' } }, { status: 401 }),
+      ),
+    );
+    await observer.refresh();
+    expect(store.getState().phase).toBe('TERMINATED');
+    expect(store.getState().termination).toBe('INVALID_SESSION');
+  });
   it('recovers authoritative acceptance on reconnect without submitting any ballot', async () => {
     const { store } = await open();
     store.getState().choose('place-1', 'LIKE');
