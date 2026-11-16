@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { mergeVoteRosters } from '../lib/vote-roster';
+import { isCompleteBallot } from '../lib/voting-ballot';
 import { isTransientVotingError, votingErrorState } from '../lib/voting-errors';
 import type {
   AcceptedBallotDto,
@@ -287,6 +288,7 @@ export function createVotingStore() {
       const s = get();
       if (
         s.phase !== 'REVIEW' ||
+        s.readOnly ||
         s.recovering ||
         s.reconnecting ||
         !s.entry?.places.some((p) => p.placeId === placeId) ||
@@ -304,9 +306,11 @@ export function createVotingStore() {
       const s = get();
       if (
         s.phase === 'REVIEW' &&
+        !s.readOnly &&
         !s.recovering &&
         !s.reconnecting &&
-        (placeId === null || s.choices[placeId] === 'LIKE')
+        (placeId === null ||
+          (s.entry?.places.some((p) => p.placeId === placeId) && s.choices[placeId] === 'LIKE'))
       )
         set({ superLikePlaceId: placeId });
     },
@@ -314,11 +318,12 @@ export function createVotingStore() {
       const s = get();
       if (
         s.phase === 'REVIEW' &&
+        !s.readOnly &&
         !s.recovering &&
         !s.reconnecting &&
         s.entry &&
-        s.entry.places.every((p) => s.choices[p.placeId]) &&
-        Object.keys(s.choices).length === s.entry.places.length
+        s.cursor === s.entry.places.length &&
+        isCompleteBallot(s.entry, s.choices, s.superLikePlaceId)
       )
         set({ phase: 'CONFIRM' });
     },
