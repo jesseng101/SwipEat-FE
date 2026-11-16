@@ -329,10 +329,12 @@ export function createVotingStore() {
     },
     setReadOnly: (value) => {
       const s = get();
-      if (['SUBMITTED', 'TERMINATED', 'SUBMITTING'].includes(s.phase)) return;
+      if (['SUBMITTED', 'TERMINATED'].includes(s.phase)) return;
+      // An in-flight POST must not change phase, but the flag is kept: if the request fails,
+      // submitFailed() returns to READ_ONLY instead of an editable REVIEW (two tabs editing).
       // A blocking ERROR must not be unlocked (or hidden) by an ownership change;
       // recover() applies the flag once the error is resolved.
-      if (s.phase === 'ERROR') {
+      if (s.phase === 'ERROR' || s.phase === 'SUBMITTING') {
         set({ readOnly: value });
         return;
       }

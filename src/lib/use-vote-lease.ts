@@ -11,24 +11,43 @@ export interface VoteLeaseView {
   takeOver: () => void;
 }
 
-/** Pick up the previous editor's latest choices after a takeover or an expired lease. */
+/** Choices, cursor and Super Like are saved state; the phase is derived by setReadOnly(false). */
+function dataOnly<T extends { phase: unknown }>(state: T): Omit<T, 'phase'> {
+  const { phase, ...data } = state;
+  void phase;
+  return data;
+}
+
+/**
+ * Pick up the previous editor's latest choices after a takeover or an expired lease. A tab
+ * must never continue from a stale in-memory copy: with no usable saved draft (none saved,
+ * or one discarded as corrupt/inconsistent) it starts from a defined empty vote, matching
+ * what is on disk. Only blocked storage keeps the in-memory state (nothing to compare to).
+ */
 function restoreLatestDraft() {
   const { entry, phase } = useVotingStore.getState();
   if (!entry || ['SUBMITTING', 'SUBMITTED', 'TERMINATED'].includes(phase)) return;
   const result = loadVoteDraft(entry);
-  if (result.status !== 'RESTORED') return;
-  // The phase is derived from the cursor by setReadOnly(false), so only data is restored.
-  const { phase: _phase, ...data } = draftToVotingState(result.draft);
-  void _phase;
-  useVotingStore.setState(data);
+  if (result.status === 'UNAVAILABLE') return;
+  if (result.status === 'RESTORED') {
+    useVotingStore.setState(dataOnly(draftToVotingState(result.draft)));
+    return;
+  }
+  useVotingStore.setState({
+    choices: {},
+    cursor: 0,
+    lastAction: null,
+    superLikePlaceId: null,
+  });
 }
 
 /**
  * One editor tab per participant and round. Other tabs are read-only until Take Over; a
  * SUBMITTED in any tab locks all tabs and clears the draft. The server remains the final
  * guard, so a stale tab that still submits gets ALREADY_SUBMITTED_CONFLICT.
+ * Pass `enabled = false` until the page owns the current scope.
  */
-export function useVoteLease(): VoteLeaseView {
+export function useVoteLease(enabled = true): VoteLeaseView {
   const participantId = useVotingStore((s) => s.scope?.participantId);
   const roundId = useVotingStore((s) => s.entry?.roundId);
   const phase = useVotingStore((s) => s.phase);
@@ -42,7 +61,9 @@ export function useVoteLease(): VoteLeaseView {
   });
 
   useEffect(() => {
-    if (!participantId || !roundId || terminated) return;
+    // `enabled` is false while the page still shows another scope, so no lease is started
+    // for a participant or round this page does not own.
+    if (!enabled || !participantId || !roundId || terminated) return;
     const lease = createVoteLease({
       participantId,
       roundId,
@@ -71,7 +92,7 @@ export function useVoteLease(): VoteLeaseView {
       lease.stop();
       leaseRef.current = null;
     };
-  }, [participantId, roundId, terminated]);
+  }, [enabled, participantId, roundId, terminated]);
 
   // This tab's own submission: tell the other tabs and free the lease.
   useEffect(() => {

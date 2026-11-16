@@ -131,4 +131,31 @@ describe('useVoteLease', () => {
     expect(useVotingStore.getState().choices).toEqual({});
     expect(loadVoteDraft(entry)).toEqual({ status: 'NONE' });
   });
+
+  it('does not start a lease while the page does not own the scope yet', () => {
+    const { result } = renderHook(() => useVoteLease(false));
+    expect(localStorage.getItem(voteLeaseKey(participantId, roundId))).toBeNull();
+    expect(result.current.locked).toBe(false);
+  });
+
+  it('a tab that takes over with no saved draft starts from an empty vote, not stale state', async () => {
+    const { result } = renderHook(() => useVoteLease());
+    act(() => useVotingStore.getState().choose('place-1', 'LIKE'));
+    expect(useVotingStore.getState().cursor).toBe(1);
+    // Another tab takes over, then this tab takes it back; no draft was ever saved.
+    act(() => {
+      // The record changes first, then the other tab's storage event reaches this tab.
+      localStorage.setItem(
+        voteLeaseKey(participantId, roundId),
+        JSON.stringify({ tabId: 'other-tab', expiresAt: Date.now() + 60_000 }),
+      );
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: voteLeaseKey(participantId, roundId) }),
+      );
+    });
+    await waitFor(() => expect(result.current.role).toBe('READ_ONLY'));
+    act(() => result.current.takeOver());
+    await waitFor(() => expect(result.current.role).toBe('EDITOR'));
+    expect(useVotingStore.getState()).toMatchObject({ cursor: 0, choices: {}, phase: 'SWIPE' });
+  });
 });

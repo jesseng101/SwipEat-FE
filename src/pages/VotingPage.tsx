@@ -40,8 +40,8 @@ function VotingConnection({ code }: { code: string }) {
       roster: s.roster,
     })),
   );
-  const lease = useVoteLease();
   const ownsScope = state.scope?.roomCode === code && state.scope.id === scopeId;
+  const lease = useVoteLease(ownsScope);
   const observer = useRef<ReturnType<typeof watchVoting> | null>(null);
   useEffect(() => {
     const session = getSession(code);

@@ -2,7 +2,12 @@
 // One tab per participant and round holds the editor lease; every other tab is read-only
 // until the user explicitly takes over. Pure module: it never touches the store or the UI.
 //
-// The lease is a small record in localStorage that the editor renews with a heartbeat. A tab
+// Preferred mechanism: the Web Locks API (navigator.locks). The editor holds an exclusive
+// lock for as long as it edits; the browser releases it when the tab closes or crashes, and
+// background-tab timer throttling cannot expire it. Take Over steals the lock and the
+// previous editor learns immediately. Without Web Locks the fallback below is used.
+//
+// Fallback: the lease is a small record in localStorage that the editor renews with a heartbeat. A tab
 // that is closed or crashes stops renewing, so its lease expires and another tab may claim it.
 // BroadcastChannel (or, without it, a storage message key) makes takeover and SUBMITTED
 // immediate; the storage event and the heartbeat are the fallback. The server stays the
@@ -32,6 +37,15 @@ interface LeaseRecord {
 
 type LeaseMessage = { type: 'TAKEOVER' | 'RELEASED' | 'SUBMITTED'; tabId: string; nonce?: string };
 
+/** The slice of navigator.locks used here (LockManager). */
+export interface LockManagerLike {
+  request(
+    name: string,
+    options: { mode?: 'exclusive'; ifAvailable?: boolean; steal?: boolean; signal?: AbortSignal },
+    callback: (lock: unknown) => Promise<unknown> | unknown,
+  ): Promise<unknown>;
+}
+
 export interface LeaseChannel {
   post(message: LeaseMessage): void;
   close(): void;
@@ -49,6 +63,8 @@ export interface LeaseEnv {
   onStorageEvent: (fn: (key: string | null) => void) => () => void;
   /** Called when this tab is going away. Returns an unsubscribe function. */
   onPageHide: (fn: () => void) => () => void;
+  /** Web Locks, or null when the browser has none (the record fallback is used). */
+  locks: () => LockManagerLike | null;
 }
 
 export interface VoteLeaseOptions {
@@ -135,6 +151,14 @@ function defaultEnv(): LeaseEnv {
     onPageHide: (fn) => {
       globalThis.addEventListener?.('pagehide', fn);
       return () => globalThis.removeEventListener?.('pagehide', fn);
+    },
+    locks: () => {
+      try {
+        const manager = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+        return manager ? (manager as unknown as LockManagerLike) : null;
+      } catch {
+        return null;
+      }
     },
   };
 }
@@ -242,17 +266,18 @@ export function createVoteLease(options: VoteLeaseOptions): VoteLease {
     if (message.type === 'SUBMITTED') {
       if (current.locked) return;
       setState({ locked: true, role: 'READ_ONLY' }, 'LOCKED');
+      abort.abort();
       options.onSubmitted();
       cancelHeartbeat?.();
       cancelHeartbeat = null;
       return;
     }
     if (message.type === 'TAKEOVER') {
-      if (current.role === 'EDITOR') setState({ role: 'READ_ONLY' }, 'TAKEN_OVER');
+      if (!locks && current.role === 'EDITOR') setState({ role: 'READ_ONLY' }, 'TAKEN_OVER');
       return;
     }
     // RELEASED: the editor closed this round; a read-only tab may pick the lease up.
-    evaluate();
+    if (!locks) evaluate();
   }
 
   function release() {
@@ -266,6 +291,79 @@ export function createVoteLease(options: VoteLeaseOptions): VoteLease {
     }
   }
 
+  // ---- Web Locks mode -------------------------------------------------------------------
+  const locks = env.locks();
+  const lockName = `swipeat:vote-lease-lock:${options.participantId}:${options.roundId}`;
+  const abort = new AbortController();
+  let holding = false;
+  let releaseLock: (() => void) | null = null;
+
+  function isAbort(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && (error as Error).name === 'AbortError';
+  }
+
+  /** Called once this tab holds the lock; the returned promise keeps the lock until released. */
+  function hold(): Promise<void> {
+    holding = true;
+    return new Promise<void>((resolve) => {
+      releaseLock = () => {
+        holding = false;
+        releaseLock = null;
+        resolve();
+      };
+    });
+  }
+
+  function onLockLost() {
+    // Stolen by another tab's Take Over (the held request rejects with AbortError).
+    const wasHolding = holding;
+    holding = false;
+    releaseLock = null;
+    if (!wasHolding || stopped || current.locked) return;
+    setState({ role: 'READ_ONLY', coordinated: true }, 'TAKEN_OVER');
+    waitForLock();
+  }
+
+  /** Queue for the lock: granted when the editor closes, crashes or submits. */
+  function waitForLock() {
+    if (!locks || stopped || current.locked) return;
+    void locks
+      .request(lockName, { mode: 'exclusive', signal: abort.signal }, () => {
+        if (stopped || current.locked) return undefined;
+        setState({ role: 'EDITOR', coordinated: true }, 'LEASE_EXPIRED');
+        return hold();
+      })
+      .catch((error: unknown) => {
+        if (!isAbort(error)) return;
+        // Aborted by stop(), or the held lock was stolen.
+        if (holding) onLockLost();
+      });
+  }
+
+  function startWithLocks(manager: LockManagerLike) {
+    void manager
+      .request(lockName, { mode: 'exclusive', ifAvailable: true }, (lock) => {
+        if (stopped) return undefined;
+        if (!lock) {
+          setState({ role: 'READ_ONLY', coordinated: true }, 'CONFLICT', true);
+          return undefined;
+        }
+        setState({ role: 'EDITOR', coordinated: true }, 'ACQUIRED', true);
+        return hold();
+      })
+      .then(
+        () => {
+          // Not granted (someone else is editing): wait for it. A granted-and-released
+          // request also lands here, and waitForLock() is a no-op once stopped or locked.
+          if (!stopped && !holding && !current.locked && current.role === 'READ_ONLY')
+            waitForLock();
+        },
+        (error: unknown) => {
+          if (isAbort(error) && holding) onLockLost();
+        },
+      );
+  }
+
   return {
     tabId,
     state: () => ({ ...current }),
@@ -275,6 +373,12 @@ export function createVoteLease(options: VoteLeaseOptions): VoteLease {
       started = true;
       stopped = false;
       channel = env.openChannel(channelName, onMessage);
+      if (locks) {
+        // The lock is the source of truth: no record, heartbeat or TTL. The first state is
+        // reported once the lock request settles.
+        startWithLocks(locks);
+        return { ...current };
+      }
       offStorage = env.onStorageEvent((changedKey) => {
         if (changedKey === key || changedKey === null) evaluate();
       });
@@ -301,6 +405,19 @@ export function createVoteLease(options: VoteLeaseOptions): VoteLease {
 
     takeOver() {
       if (!started || stopped || current.locked) return { ...current };
+      if (locks) {
+        channel?.post({ type: 'TAKEOVER', tabId });
+        setState({ role: 'EDITOR', coordinated: true }, 'TAKE_OVER');
+        void locks
+          .request(lockName, { mode: 'exclusive', steal: true }, () => {
+            if (stopped || current.locked) return undefined;
+            return hold();
+          })
+          .catch((error: unknown) => {
+            if (isAbort(error) && holding) onLockLost();
+          });
+        return { ...current };
+      }
       if (!write()) {
         degrade();
         return { ...current };
@@ -315,6 +432,7 @@ export function createVoteLease(options: VoteLeaseOptions): VoteLease {
       channel?.post({ type: 'SUBMITTED', tabId });
       release();
       setState({ locked: true, role: 'READ_ONLY' }, 'LOCKED');
+      releaseLock?.();
       cancelHeartbeat?.();
       cancelHeartbeat = null;
     },
@@ -327,6 +445,8 @@ export function createVoteLease(options: VoteLeaseOptions): VoteLease {
         channel?.post({ type: 'RELEASED', tabId });
       }
       cancelHeartbeat?.();
+      abort.abort();
+      releaseLock?.();
       offStorage?.();
       offPageHide?.();
       channel?.close();
