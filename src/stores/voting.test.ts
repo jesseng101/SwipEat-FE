@@ -16,6 +16,20 @@ describe('T03 private voting state', () => {
     store.getState().confirm();
     store.getState().submitting();
   }
+  it('keeps the read-only flag set during SUBMITTING, so a failed POST does not unlock the tab', () => {
+    beginSubmit();
+    store.getState().setReadOnly(true);
+    expect(store.getState()).toMatchObject({ phase: 'SUBMITTING', readOnly: true });
+    store.getState().submitFailed(scope, 'NETWORK_ERROR');
+    expect(store.getState()).toMatchObject({ phase: 'READ_ONLY', readOnly: true });
+  });
+  it('an ownership change back to editor during SUBMITTING also keeps the new flag', () => {
+    beginSubmit();
+    store.getState().setReadOnly(true);
+    store.getState().setReadOnly(false);
+    store.getState().submitFailed(scope, 'NETWORK_ERROR');
+    expect(store.getState().phase).toBe('REVIEW');
+  });
   it.each(['SUBMISSION_UNCONFIRMED', 'NETWORK_ERROR', 'INTERNAL_ERROR', 'INVALID_BALLOT'])(
     'returns to Review after submit %s with all choices and Super Like intact',
     (code) => {
