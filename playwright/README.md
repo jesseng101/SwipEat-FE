@@ -64,3 +64,17 @@ Selectors use the existing `data-testid` attributes (`criteria-form`, `group-gen
 
 - **Leave in a round goes through the API** – the criteria, status and deck screens now have a Leave button (`data-testid="round-leave-button"`, contract §10.2 #15, QC B5), but `10-round-lifecycle` still leaves with `DELETE /participants/me`. Add a scenario that clicks the button and confirms the dialog (Guest, Host with transfer, lone Host).
 - **Intermittent: Submit stays on the form (QC B2)** – the person who just pressed Submit could end on `/room/:code/criteria?edit=true` showing "Submitted" instead of moving to the status screen. The FE now finishes that navigation once recovery settles. The scenarios still retry twice; if a run is reported as _flaky_ with this symptom after the fix, reopen B2. The failure message names the participant and lists the pages they went through.
+
+## EPIC 3 voting (E3-T17)
+
+`14-voting.spec.ts` drives the voting flow (swipe → review → confirm → submitted, second tab and Take Over, leave mid-vote) with the real backend. It needs a frontend built with `VITE_ENABLE_EPIC3_VOTING=true`, which the staging deployment does not have yet, so run it against a local frontend that talks to the staging backend. `vite.config.ts` can proxy `/api` and `/socket.io` to a deployed backend (and sets the staging `Origin`, so CORS does not block `localhost`):
+
+```bash
+# terminal 1 – frontend on :5173 with voting enabled, API proxied to staging
+DEV_PROXY_TARGET=https://swipeat-be-staging.onrender.com VITE_API_URL=http://localhost:5173 VITE_ENABLE_EPIC3_VOTING=true VITE_USE_MOCK=false npm run dev
+
+# terminal 2
+E2E_API_URL=https://swipeat-be-staging.onrender.com npx playwright test playwright/tests/14-voting.spec.ts
+```
+
+PowerShell: set the variables with `$env:NAME='value'` first. Each run creates three fresh rooms (they expire on their own).

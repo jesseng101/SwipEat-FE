@@ -8,11 +8,39 @@ if (maxWorkers !== undefined && (!Number.isSafeInteger(maxWorkers) || maxWorkers
   throw new Error('VITEST_MAX_WORKERS must be a positive integer when set.');
 }
 
+// Optional: serve the app against a deployed backend without CORS trouble (E3-T17). Set
+// DEV_PROXY_TARGET=https://swipeat-be-staging.onrender.com and VITE_API_URL=http://localhost:5173;
+// /api and /socket.io are forwarded and the Origin is rewritten to the staging frontend.
+const proxyTarget = process.env.DEV_PROXY_TARGET?.trim();
+const proxyOrigin = process.env.DEV_PROXY_ORIGIN?.trim() || 'https://swipeat-staging.vercel.app';
+const proxy = proxyTarget
+  ? Object.fromEntries(
+      ['/api', '/socket.io'].map((path) => [
+        path,
+        {
+          target: proxyTarget,
+          changeOrigin: true,
+          ws: true,
+          configure: (p: {
+            on: (
+              event: string,
+              cb: (req: { setHeader: (k: string, v: string) => void }) => void,
+            ) => void;
+          }) => {
+            p.on('proxyReq', (req) => req.setHeader('origin', proxyOrigin));
+            p.on('proxyReqWs', (req) => req.setHeader('origin', proxyOrigin));
+          },
+        },
+      ]),
+    )
+  : undefined;
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
     strictPort: true,
+    proxy,
   },
   test: {
     environment: 'jsdom',
