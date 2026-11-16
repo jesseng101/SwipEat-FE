@@ -23,8 +23,9 @@ env:
   # Baked into the bundle by Vite at build time; public URLs, not secrets.
   VITE_API_URL: ${{ vars.STAGING_API_URL || 'https://swipeat-be-staging.onrender.com' }}
   VITE_USE_MOCK: 'false'
-  # Explicit staging opt-in; production and ordinary builds keep the app default.
-  VITE_ENABLE_EPIC3_VOTING: ${{ vars.STAGING_ENABLE_EPIC3_VOTING || 'false' }}
+  # Enable the tested Epic 3 flow when this PR is merged/deployed to staging.
+  # A repository variable can disable it again; production builds keep the app default.
+  VITE_ENABLE_EPIC3_VOTING: ${{ vars.STAGING_ENABLE_EPIC3_VOTING || 'true' }}
 
 jobs:
   deploy:

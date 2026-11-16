@@ -3,8 +3,46 @@ import type { Page } from '@playwright/test';
 import { PRESETS, API_URL } from '../support/env';
 import { expect, test } from '../support/fixtures';
 import { reachVoting, swipeAll } from '../support/voting';
+import { OPEN_CRITERIA } from '../support/room';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+test('accepted criteria Submit leaves edit mode even when its follow-up read fails', async ({
+  openRoom,
+}) => {
+  const room = await openRoom({
+    host: 'CriteriaAck',
+    guests: ['Bao', 'An'],
+    preset: PRESETS.hcmut1,
+  });
+  await room.startRound();
+  for (const guest of room.guests) await room.submitCriteria(guest, OPEN_CRITERIA);
+  const page = room.host.page;
+  await room.host.criteria.fill(OPEN_CRITERIA);
+  let acknowledged = false;
+  page.on('response', (response) => {
+    if (
+      response.request().method() === 'POST' &&
+      response.url().endsWith('/context/criteria/me/submit') &&
+      response.ok()
+    )
+      acknowledged = true;
+  });
+  await page.route('**/context/state', (route) =>
+    acknowledged ? route.abort('failed') : route.continue(),
+  );
+  try {
+    await room.host.criteria.submit();
+    await expect(page).toHaveURL(new RegExp(`/room/${room.code}/status$`));
+    await expect(page.getByRole('alert')).toContainText('Could not connect');
+    await expect(room.host.status.generateButton).toBeDisabled();
+    await page.unroute('**/context/state');
+    await button(page, 'Try again').click();
+    await expect(room.host.status.generateButton).toBeEnabled();
+  } finally {
+    await page.unroute('**/context/state');
+  }
+});
 async function tabTo(page: Page, name: string) {
   for (let i = 0; i < 100; i++) {
     if (await button(page, name).evaluate((e) => e === document.activeElement)) return;

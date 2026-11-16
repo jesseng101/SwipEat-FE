@@ -1416,14 +1416,16 @@ All FE/BE implementation dependencies are merged. The current API baseline is BE
 contract **v0.2.5**; earlier task sections retain their original implementation
 versions. [The T17 integration guide](docs/epic3-integration.md) documents local DB
 setup (including Prisma Client generation), the merged Submitted route policy,
-transport-failure scenarios, staging opt-in and remaining manual acceptance.
+transport-failure scenarios, staging rollout and remaining manual acceptance.
 
 Run `npm run test:integration:epic3` against a running real FE/BE stack; it extends
 PR #49 with keyboard/mobile, status-first recovery, conflict and multi-tab cleanup.
 `npm test` remains the separate Vitest suite. The browser checks do not replace a
 physical-device/screen-reader QA run or prove that the deployed staging FE has its
-voting flag enabled. Staging can opt in through repository variable
-`STAGING_ENABLE_EPIC3_VOTING=true` after review; the application default stays off.
+voting flag enabled. The reviewed staging workflow enables voting on its next dev deployment, with
+`STAGING_ENABLE_EPIC3_VOTING=false` available as an explicit opt-out; the application
+and production defaults stay off. The deployed staging FE must still be verified
+after that deployment.
 
 ## Troubleshooting
 

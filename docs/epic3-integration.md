@@ -66,20 +66,21 @@ DB, staging data or production environment was modified by the local tests.
 ## What the browser suite proves
 
 `npm test` is Vitest; it does **not** run Playwright. The dedicated command selects
-`14-voting.spec.ts` and `15-voting-recovery.spec.ts` (six scenarios). Installed
+`14-voting.spec.ts` and `15-voting-recovery.spec.ts` (seven scenarios). Installed
 Chrome is used locally; the existing CI option uses bundled Chromium.
 
-| Scenario                   | Evidence                                                                                                                                                                                   |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Three participants         | Epic 2 Generate → actual 20-card voting → Review/Super Like → Confirm → Submitted; status-only visibility; draft and Submitted refresh                                                     |
-| Same participant, two tabs | Read-only second tab, explicit Take Over, previous editor locked; Submit locks both tabs and clears draft/uncertainty marker                                                               |
-| Voluntary Leave            | Leaver's `session:ended` removes voting; remaining users keep voting and receive status                                                                                                    |
-| Keyboard and 375 px        | Real Tab/Enter/Escape, all-Pass ballot, modal summary and focus trap/restore, no overflow; captured accessibility tree and local click-to-frame samples (≤200 ms)                          |
-| Timeout and retry          | The first POST is held at browser transport and never reaches BE; at 10 s choices lock, refresh retains them, Check Status only GETs, Retry checks Pending then submits equivalent content |
-| Lost response and conflict | POST reaches real BE but its acknowledgment is dropped; authoritative recovery locks; equal retry returns 200, differing ballot returns 409 with the same original ballot                  |
+| Scenario                         | Evidence                                                                                                                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Three participants               | Epic 2 Generate → actual 20-card voting → Review/Super Like → Confirm → Submitted; status-only visibility; draft and Submitted refresh                                                     |
+| Acknowledged criteria submission | A failed follow-up GET does not trap an accepted submission on the edit form; Status stays write-locked until recovery                                                                     |
+| Same participant, two tabs       | Read-only second tab, explicit Take Over, previous editor locked; Submit locks both tabs and clears draft/uncertainty marker                                                               |
+| Voluntary Leave                  | Leaver's `session:ended` removes voting; remaining users keep voting and receive status                                                                                                    |
+| Keyboard and 375 px              | Real Tab/Enter/Escape, all-Pass ballot, modal summary and focus trap/restore, no overflow; captured accessibility tree and local click-to-frame samples (≤200 ms)                          |
+| Timeout and retry                | The first POST is held at browser transport and never reaches BE; at 10 s choices lock, refresh retains them, Check Status only GETs, Retry checks Pending then submits equivalent content |
+| Lost response and conflict       | POST reaches real BE but its acknowledgment is dropped; authoritative recovery locks; equal retry returns 200, differing ballot returns 409 with the same original ballot                  |
 
 All business responses and Socket.IO events come from the real backend. Only the
-two explicitly described transport faults are injected at the browser. No fake
+explicitly described transport faults are injected at the browser. No fake
 acceptance, generated API payload or MSW handler replaces the backend. Public HTTP
 status and a real authenticated Socket.IO feed are checked for absence of choices,
 Super Like and progress fields. The performance sample is a local smoke measurement,
@@ -90,6 +91,15 @@ even when it does not have a deployed test backend. A retry is reported as flaky
 the acceptance run uses `--retries=0` rather than treating retry success as clean.
 
 ## Integration fixes and route policy
+
+- Navigation after an acknowledged criteria Submit now handles a failed follow-up
+  GET separately from permission to send new writes. The exact scope/round/version
+  and submitting session/token must still match, with no newer server draft, local edit or conflict. Transient
+  read failure can show public Status; write/reconnect guards remain strict. This
+  fixes the QC B2 symptom that reappeared during the real staging preparation flow.
+- The HTTPS dev proxy shares a keep-alive agent with explicit HTTP/1.1 ALPN for
+  HTTP requests and WebSocket upgrade. Certificate verification remains enabled;
+  no insecure TLS bypass, production runtime change or protocol downgrade is used.
 
 - A T11 Take Over must not restore another draft into `UNCONFIRMED`. That state owns
   a previously confirmed ballot whose server outcome is unknown. The hook now skips
@@ -115,11 +125,13 @@ the acceptance run uses `--retries=0` rather than treating retry success as clea
 Staging FE: `https://swipeat-staging.vercel.app`.
 Staging BE: `https://swipeat-be-staging.onrender.com`.
 
-The existing staging deployment omits the voting opt-in. The staging workflow now
-reads repository variable `STAGING_ENABLE_EPIC3_VOTING` (default `false`) into
-`VITE_ENABLE_EPIC3_VOTING`. Thy can set it to `true` and deploy `dev` through the
-existing staging workflow after review. This PR does not change repository settings,
-deploy a build or enable voting in production.
+Direct browser verification of the currently deployed FE still reached `/deck`
+after Generate, confirming voting is off there. The reviewed staging workflow now
+sets `VITE_ENABLE_EPIC3_VOTING` to `true` by default for staging only; repository
+variable `STAGING_ENABLE_EPIC3_VOTING=false` can explicitly turn it off again.
+Merging this PR allows the existing dev deployment to expose the tested flow.
+This PR does not trigger a deployment or change repository settings itself, and
+application/production defaults remain off.
 
 Before that deployment, the real staging BE can be checked using the documented
 local FE proxy in `playwright/README.md`. This is a local frontend plus staging
@@ -151,19 +163,32 @@ The controlled local expiry check also passed: all three browsers received the
 real expiry-job event without refresh, the open modal closed, private drafts/markers
 were cleared and no ballot POST was sent. The 375 px keyboard scenario was rerun
 with 20 captured input-frame samples, each within the 200 ms local smoke bound.
-Final Vitest run: **1140/1140 tests across 62 files**. Lint, build, Playwright
-typechecking and formatting are part of the final PR verification.
+Final Vitest run: **1146/1146 tests across 62 files**, with the outer voting build
+flag enabled to exercise the staging CI setup. Lint, build, Playwright typechecking
+and formatting also passed. Vitest explicitly controls its baseline feature flag;
+Epic 3 tests opt in, so a staging build flag cannot change Epic 2 assertions.
 
-The stable-code rerun against the staging BE through the local FE proxy was **not
+An earlier rerun against the staging BE through the local FE proxy was **not
 green: 1 passed, 5 failed, zero retries**. The lost-response/idempotency/conflict
 scenario passed. The other cases stalled in Lobby/criteria synchronization,
 generation navigation or voting reload. Traces contain unanswered/aborted requests,
 one Socket.IO 502, and proxy logs contain TLS disconnection/timeouts. These observations
-are consistent with an unstable staging/proxy connection; they do not prove that
-all staging behavior is correct. Keep staging acceptance open and repeat on a
-stable connection and the deployed, voting-enabled FE before marking T17 Done.
+prompted investigation rather than dismissal of the failures. After the HTTPS
+proxy change, 5/6 passed and the remaining failure exposed the acknowledged-criteria
+navigation bug described above. That application bug was fixed with positive and
+negative regressions; the final rerun is recorded below.
+
+After the proxy transport update and the acknowledged-submit navigation fix,
+**7/7 real staging-BE scenarios passed with zero retries**. The added criteria
+failure/recovery scenario was rerun after the final session/token guard and passed
+again. This is the local FE connected to the real staging backend, not a claim
+that the still-disabled deployed FE already exposes voting. Historical failed
+runs remain evidence; the passing run does not erase them.
 
 Local evidence is under `artifacts/e3-t17-final.json`, `e3-t17-keyboard.json`,
-`e3-t17-terminal/result.json` and `e3-t17-real-run.log`. The unsuccessful staging
-run is preserved in `e3-t17-staging-be.json` and the Playwright trace directory.
-Unchecked acceptance items above remain open; this document does not claim T17 Done.
+`e3-t17-terminal/result.json` and `e3-t17-real-run.log`. Earlier unsuccessful staging
+runs are in `e3-t17-staging-be.json` / `e3-t17-staging-agent.json`; the seven-scenario
+passing run is `e3-t17-staging-final.json`, and the post-session-guard verification
+is `e3-t17-criteria-session-final.json`. Browser traces remain under `artifacts`.
+Unchecked deployment/manual acceptance items above remain open; the code can be
+reviewed without treating T17 as Done before those checks.

@@ -65,6 +65,75 @@ function fillRequired() {
 }
 
 describe('T12 personal criteria form', () => {
+  it.each([
+    'none',
+    'newer draft',
+    'local edit',
+    'terminal error',
+    'new session',
+    'replaced token',
+  ] as const)(
+    'T17 routes an acknowledged submit after a failed refresh with %s, without losing newer work',
+    async (followUp) => {
+      const state = await getContextState(code, token);
+      const scope = { roomCode: code, participantId: state.me.participantId };
+      useContextStore.getState().activate(scope);
+      useContextStore.getState().recover(scope, state);
+      const refresh = vi.fn(async () => {
+        const store = useContextStore.getState();
+        if (followUp === 'newer draft') {
+          await saveCriteriaDraft(code, token, { ...criteriaInput, radiusKm: 5 });
+          store.recover(scope, await getContextState(code, token));
+        } else if (followUp === 'local edit') store.editDraft({ ...criteriaInput, radiusKm: 10 });
+        if (followUp === 'new session') {
+          const guest = await getContextState(code, 'mock-token-FIVE00-2');
+          saveSession(code, {
+            participantId: guest.me.participantId,
+            participantToken: 'mock-token-FIVE00-2',
+          });
+        }
+        if (followUp === 'replaced token')
+          saveSession(code, {
+            participantId: scope.participantId,
+            participantToken: 'mock-token-FIVE00-1-replaced',
+          });
+        store.setError(followUp === 'terminal error' ? 'ROOM_EXPIRED' : 'NETWORK_ERROR');
+        store.setReconnecting(true);
+        store.setRecovering(false);
+      });
+      const router = createMemoryRouter(
+        [
+          {
+            element: <Outlet context={{ refresh, reportError: vi.fn() }} />,
+            children: [
+              { path: `/room/${code}/criteria`, element: <CriteriaPage /> },
+              { path: `/room/${code}/status`, element: <h1>Group completion</h1> },
+            ],
+          },
+        ],
+        { initialEntries: [`/room/${code}/criteria?edit=true`] },
+      );
+      render(<RouterProvider router={router} />);
+      await screen.findByRole('button', { name: 'Submit Criteria' });
+      fillRequired();
+      fireEvent.click(screen.getByRole('button', { name: 'Submit Criteria' }));
+      await waitFor(() => expect(refresh).toHaveResolved());
+      if (followUp === 'none') {
+        await screen.findByRole('heading', { name: 'Group completion' });
+        expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+        expect(router.state.location.search).toBe('');
+      } else {
+        expect(router.state.location.pathname).toBe(`/room/${code}/criteria`);
+        if (followUp === 'newer draft')
+          expect(selected('Maximum travel distance', '5 km')).toBeChecked();
+        if (followUp === 'local edit')
+          expect(selected('Maximum travel distance', '10 km')).toBeChecked();
+      }
+      // Read recovery is still blocked. This change never unlocks another write.
+      expect(useContextStore.getState().reconnecting).toBe(true);
+      expect((await getMyCriteria(code, token))?.version).toBe(followUp === 'newer draft' ? 2 : 1);
+    },
+  );
   it('shows the demo-data safety notice before dietary/allergy choices (QC B4 / TC_EP2_139)', async () => {
     await open();
     const notice = screen.getByTestId('criteria-demo-notice');

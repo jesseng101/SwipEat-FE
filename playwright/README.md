@@ -85,6 +85,7 @@ same URL variables above. It checks keyboard/all-Pass at 375 px (including an
 accessibility snapshot and local input-frame samples), real two-tab submission
 lock/cleanup, a held POST followed by status-first Retry, and an accepted POST whose
 response is dropped followed by status recovery and real idempotency/conflict checks.
+An acknowledged criteria Submit followed by a failed recovery read is also covered.
 Only the stated browser transport failures are injected; business responses come
 from the real BE. See [the T17 guide](../docs/epic3-integration.md) for setup, route
 policy, evidence and acceptance that still requires staging/QA.
