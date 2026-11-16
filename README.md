@@ -1309,13 +1309,12 @@ until the remaining voting screens and integration are ready.
 Browser verification uses Edge with MSW and a 375px touch-emulated viewport; it is
 not a physical-device test or the full real-backend T17/QA run.
 
-### Pending T11 coordination
+### T11 coordination (merged)
 
-PR #44 remains separate: this PR honors the store's `READ_ONLY` state and never
-saves stale data from a read-only tab. It does not implement an additional editor
-lease. When #44 is merged, reconcile its `VotingPage` hook/notice wiring, then run
-the combined two-tab Take Over/Submitted lock scenarios. T11's real two-page
-browser acceptance remains pending; simulated read-only guards are not that test.
+PR #44 is merged and the shared lease hook is active on the voting route. T17
+verifies real two-tab Take Over and Submitted lock/cleanup, including the guard
+against restoring a draft into an uncertain submission. See the
+[Epic 3 integration guide](docs/epic3-integration.md) for current evidence and QA limits.
 
 ## Epic 3 Review & Finalize (T12, AB#94)
 
@@ -1360,8 +1359,8 @@ setup and complete the deck through the T09 controls.
 4. Refresh Review: choices and optional Super Like restore. Open Submit Vote and
    Cancel: both must send zero ballot POSTs; all-Passed is valid without a Super Like.
 5. During recovery/read-only/known unconfirmed state, Review must not mutate choices.
-   Accepted/terminal states hide the editable Review. T11's combined lease tests
-   and T13's actual submission/recovery flow remain their respective integrations.
+   Accepted/terminal states hide editable Review. T11 and T13 are now integrated;
+   current real-backend verification is documented in the T17 guide.
 
 Run `npm run lint`, `npm run build`, `npm run format:check` and `npm test`.
 Component/store tests cover AC-06.1..06.3 and AC-07.1..07.4, exact coverage for
@@ -1411,12 +1410,20 @@ Run lint, build, format and the Vitest suite. Tests cover confirmation/cancellat
 draft cleanup/refresh, ownership changes and stale results. Browser checks use Edge
 with MSW at 375px and desktop; they do not constitute physical-device or real-BE QA.
 
-Still pending integration: T11 #44's real two-tab lease/Submitted broadcast,
-#45's Submitted route observer refactor and BE #41's terminal socket delivery.
-This branch uses the existing shared store/observer and inline Submitted / Waiting
-handoff; it does not merge or reimplement those owners' pending PRs. T13 cannot be
-declared fully integrated until these combined flows are verified. The feature flag
-remains false by default; real-BE/staging acceptance belongs to T17/QA.
+## Epic 3 real-backend integration (T17, AB#105)
+
+All FE/BE implementation dependencies are merged. The current API baseline is BE
+contract **v0.2.5**; earlier task sections retain their original implementation
+versions. [The T17 integration guide](docs/epic3-integration.md) documents local DB
+setup (including Prisma Client generation), the merged Submitted route policy,
+transport-failure scenarios, staging opt-in and remaining manual acceptance.
+
+Run `npm run test:integration:epic3` against a running real FE/BE stack; it extends
+PR #49 with keyboard/mobile, status-first recovery, conflict and multi-tab cleanup.
+`npm test` remains the separate Vitest suite. The browser checks do not replace a
+physical-device/screen-reader QA run or prove that the deployed staging FE has its
+voting flag enabled. Staging can opt in through repository variable
+`STAGING_ENABLE_EPIC3_VOTING=true` after review; the application default stays off.
 
 ## Troubleshooting
 

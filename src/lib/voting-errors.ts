@@ -1,6 +1,9 @@
 import { getErrorMessage } from './errors';
 
 export const votingErrorMessages: Record<string, string> = {
+  ELIGIBILITY_LOST: 'You are no longer eligible for this voting round. Return to the lobby.',
+  ROUND_CANCELLED: 'This voting round was cancelled. Return to the lobby.',
+  ROUND_ADVANCED: 'This voting round has ended. Return to the lobby.',
   NOT_ROUND_PARTICIPANT: 'You are waiting for the next round. Return to the lobby.',
   ROUND_NOT_READY: 'Voting is not available yet. Return to the lobby.',
   DECK_INVALID: 'The group’s places could not be loaded. Return to the lobby.',

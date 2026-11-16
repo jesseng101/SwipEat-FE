@@ -65,6 +65,17 @@ function open(path = `/room/${code}/vote`) {
   return { ...view, router };
 }
 describe('T03 vote route shells and Epic 2 handoff', () => {
+  it('T17 focuses and announces a voting eligibility terminal state', async () => {
+    await ready();
+    open();
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+    act(() =>
+      useVotingStore.getState().terminate(useVotingStore.getState().scope!, 'ELIGIBILITY_LOST'),
+    );
+    expect(screen.getByRole('heading', { name: 'Voting has ended' })).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent('no longer eligible');
+    expect(screen.queryByTestId('swipe-deck')).not.toBeInTheDocument();
+  });
   it('T13 sends only after explicit Confirm and renders locked Submitted after acceptance', async () => {
     await ready();
     mockVotingStore.configure(code, { size: 1 });
@@ -392,6 +403,7 @@ describe('T03 vote route shells and Epic 2 handoff', () => {
     mockVotingStore.configure(code, { error: 'DECK_INVALID' });
     open();
     await screen.findByRole('heading', { name: 'Unable to load voting' });
+    expect(screen.getByRole('heading', { name: 'Unable to load voting' })).toHaveFocus();
     expect(screen.getByRole('alert')).toHaveTextContent('places could not be loaded');
     expect(useVotingStore.getState().choices).toEqual({});
   });

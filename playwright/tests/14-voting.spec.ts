@@ -1,45 +1,12 @@
 import { PRESETS } from '../support/env';
 import { expect, test } from '../support/fixtures';
-import { OPEN_CRITERIA, type Participant, type Room } from '../support/room';
+import { reachVoting, swipeAll, submitVote, submittedCount } from '../support/voting';
 
 /**
  * E3-T17 – the Epic 3 voting flow against the real backend (several browser contexts).
  * Needs the frontend built with VITE_ENABLE_EPIC3_VOTING=true (the deck screen then hands over
  * to /room/:code/vote). See playwright/README.md, "EPIC 3".
  */
-
-async function reachVoting(room: Room): Promise<void> {
-  await room.startRound();
-  for (const person of room.everyone) await room.submitCriteria(person, OPEN_CRITERIA);
-  await room.host.status.generateButton.click();
-  for (const person of room.everyone) {
-    await person.page.waitForURL(new RegExp(`/room/${room.code}/vote`), { timeout: 60_000 });
-    await expect(person.page.getByTestId('swipe-deck')).toBeVisible();
-  }
-}
-
-/** Swipes every card with the buttons: Like on even positions, Pass on odd ones. */
-async function swipeAll(person: Participant, total = 20): Promise<void> {
-  for (let i = 0; i < total; i++) {
-    const button = person.page.getByTestId(i % 2 === 0 ? 'swipe-like' : 'swipe-pass');
-    await expect(button).toBeEnabled();
-    await button.click();
-  }
-  await expect(person.page.getByTestId('ballot-review')).toBeVisible();
-}
-
-async function submitVote(person: Participant): Promise<void> {
-  await person.page.getByRole('button', { name: 'Submit Vote' }).click();
-  await person.page.getByRole('button', { name: 'Confirm Submit' }).click();
-  await expect(person.page.getByRole('heading', { name: 'Vote submitted' })).toBeVisible({
-    timeout: 30_000,
-  });
-}
-
-const submittedCount = (person: Participant) =>
-  person.page.locator('[data-testid="vote-status-roster"] [data-testid^="status-"]', {
-    hasText: 'Submitted',
-  });
 
 test('three members swipe, review, confirm and submit; others only see Submitted', async ({
   openRoom,
@@ -101,6 +68,20 @@ test('a second tab of the same member is read-only until Take Over', async ({ op
   await second.getByRole('button', { name: /take over/i }).click();
   await expect(second.getByTestId('swipe-like')).toBeEnabled({ timeout: 20_000 });
   await expect(bao.page.getByTestId('vote-lease-notice')).toBeVisible({ timeout: 20_000 });
+  for (let i = 0; i < 20; i++) await second.getByTestId('swipe-pass').click();
+  await second.getByRole('button', { name: 'Submit Vote', exact: true }).click();
+  await second.getByRole('button', { name: 'Confirm Submit', exact: true }).click();
+  for (const page of [second, bao.page]) {
+    await expect(page.getByRole('heading', { name: 'Vote submitted', exact: true })).toBeVisible();
+    await expect(page.getByTestId('swipe-deck')).toHaveCount(0);
+    await expect(page.getByTestId('ballot-review')).toHaveCount(0);
+    const keys = await page.evaluate(() =>
+      Object.keys(localStorage).filter(
+        (k) => k.startsWith('swipeat:vote-draft:') || k.startsWith('swipeat:vote-submit:'),
+      ),
+    );
+    expect(keys).toEqual([]);
+  }
 });
 
 test('a member who leaves mid-vote ends their session; the others keep voting', async ({

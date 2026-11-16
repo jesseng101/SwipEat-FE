@@ -41,6 +41,9 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy,
+    // Playwright writes HTML trace resources here while the app is running.
+    // Watching them would reload the application in the middle of a real flow.
+    watch: { ignored: ['**/artifacts/**'] },
   },
   test: {
     environment: 'jsdom',

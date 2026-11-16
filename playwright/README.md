@@ -1,4 +1,4 @@
-# EPIC 2 end-to-end tests (Playwright)
+# SwipEat real-backend browser tests (Playwright)
 
 Browser tests for the EPIC 2 main flows (task E2-T20). They drive the real frontend and the real backend with several isolated browser contexts at once – one per participant, like separate phones – so they cover what the Vitest tests with mocks cannot: real-time updates, several users, refresh and a real deck.
 
@@ -78,3 +78,13 @@ E2E_API_URL=https://swipeat-be-staging.onrender.com npx playwright test playwrig
 ```
 
 PowerShell: set the variables with `$env:NAME='value'` first. Each run creates three fresh rooms (they expire on their own).
+
+T17 (AB#105) extends the voting suite with `15-voting-recovery.spec.ts`. Run both
+voting specs with `npm run test:integration:epic3 -- --retries=0` after setting the
+same URL variables above. It checks keyboard/all-Pass at 375 px (including an
+accessibility snapshot and local input-frame samples), real two-tab submission
+lock/cleanup, a held POST followed by status-first Retry, and an accepted POST whose
+response is dropped followed by status recovery and real idempotency/conflict checks.
+Only the stated browser transport failures are injected; business responses come
+from the real BE. See [the T17 guide](../docs/epic3-integration.md) for setup, route
+policy, evidence and acceptance that still requires staging/QA.
