@@ -10,9 +10,11 @@ import { BallotReview } from '../components/BallotReview';
 import { VoteStatusPanel } from '../components/VoteStatusPanel';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { RoundLeaveControl } from '../components/RoundLeaveControl';
+import { VoteLeaseNotice } from '../components/VoteLeaseNotice';
 import { getVotingErrorMessage } from '../lib/voting-errors';
 import { watchVoting } from '../lib/voting-realtime';
 import { useRoomTransport } from '../lib/room-transport';
+import { useVoteLease } from '../lib/use-vote-lease';
 import { getSession } from '../lib/session';
 import { roomCodeSchema } from '../lib/validation';
 import { useVotingStore } from '../stores/voting';
@@ -50,6 +52,7 @@ function VotingConnection({ code }: { code: string }) {
     })),
   );
   const ownsScope = state.scope?.roomCode === code && state.scope.id === scopeId;
+  const lease = useVoteLease(ownsScope);
   const [announcement, setAnnouncement] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
   const submission = useRef<ReturnType<typeof watchVotingSubmission> | null>(null);
@@ -167,6 +170,9 @@ function VotingConnection({ code }: { code: string }) {
                   ? 'Submitting your vote…'
                   : 'Review your choices'}
       </h1>
+      {state.phase === 'READ_ONLY' && !lease.locked && (
+        <VoteLeaseNotice onTakeOver={lease.takeOver} />
+      )}
       {(state.reconnecting || state.recovering) && (
         <p role="status">{state.reconnecting ? 'Reconnecting…' : 'Syncing your round…'}</p>
       )}

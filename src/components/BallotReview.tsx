@@ -13,7 +13,7 @@ interface Props {
   onSubmit: () => void;
 }
 const actionClass =
-  'min-h-12 rounded-xl border border-line px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50';
+  'min-h-12 rounded-xl border border-line px-3 py-2 text-sm font-semibold aria-pressed:border-brand-800 aria-pressed:bg-brand-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:cursor-not-allowed disabled:opacity-50';
 
 /** Own ballot only. Group/order comes from the immutable deck, never object insertion order. */
 export function BallotReview({
@@ -104,7 +104,7 @@ export function BallotReview({
                           if (!onToggle(place.placeId)) focus.current = null;
                         }}
                       >
-                        Move to {decision === 'LIKE' ? 'Passed' : 'Liked'}
+                        Like
                       </button>
                       {decision === 'LIKE' && (
                         <button
@@ -126,9 +126,7 @@ export function BallotReview({
                               focus.current = null;
                           }}
                         >
-                          {superLikePlaceId === place.placeId
-                            ? 'Remove Super Like'
-                            : 'Choose Super Like'}
+                          Super Like
                         </button>
                       )}
                     </div>

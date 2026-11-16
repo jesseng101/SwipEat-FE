@@ -48,6 +48,20 @@ describe('T03 private voting state', () => {
     store.getState().confirm();
     store.getState().submitting();
   }
+  it('keeps the read-only flag set during SUBMITTING, so a rejected POST does not unlock the tab', () => {
+    beginSubmit();
+    store.getState().setReadOnly(true);
+    expect(store.getState()).toMatchObject({ phase: 'SUBMITTING', readOnly: true });
+    store.getState().submitFailed(scope, 'INVALID_BALLOT');
+    expect(store.getState()).toMatchObject({ phase: 'READ_ONLY', readOnly: true });
+  });
+  it('an ownership change back to editor during SUBMITTING also keeps the new flag', () => {
+    beginSubmit();
+    store.getState().setReadOnly(true);
+    store.getState().setReadOnly(false);
+    store.getState().submitFailed(scope, 'INVALID_BALLOT');
+    expect(store.getState().phase).toBe('REVIEW');
+  });
   it.each(['SUBMISSION_UNCONFIRMED', 'NETWORK_ERROR', 'INTERNAL_ERROR', 'INVALID_BALLOT'])(
     'keeps choices and locks ambiguous submit %s until status recovery',
     (code) => {
@@ -190,6 +204,20 @@ describe('T03 private voting state', () => {
     expect(store.getState().error).toBe('DECK_INVALID');
     expect(store.getState().choices).toEqual({});
   });
+  it.each(['SUBMITTING', 'UNCONFIRMED'] as const)(
+    'keeps %s on recover even when the tab is read-only (an uncertain POST is not editable)',
+    (phase) => {
+      beginSubmit();
+      if (phase === 'UNCONFIRMED') store.getState().submitFailed(scope, 'SUBMISSION_UNCONFIRMED');
+      expect(store.getState().phase).toBe(phase);
+      store.getState().setReadOnly(true);
+      store.getState().recover(scope, votingEntry());
+      expect(store.getState().phase).toBe(phase);
+      expect(store.getState().readOnly).toBe(true);
+      expect(Object.keys(store.getState().choices)).toHaveLength(12);
+      if (phase === 'UNCONFIRMED') expect(store.getState().error).toBe('SUBMISSION_UNCONFIRMED');
+    },
+  );
   it('recovers on retry after a DECK_INVALID snapshot instead of failing forever', () => {
     const changed = votingEntry();
     changed.places[0]!.name = 'Changed venue';

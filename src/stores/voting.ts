@@ -141,6 +141,10 @@ export function createVotingStore() {
         roster = roster.map((p) =>
           p.participantId === scope.participantId ? { ...p, status: 'SUBMITTED' as const } : p,
         );
+      // An in-flight or unconfirmed POST keeps its phase whatever the ownership flag says: a
+      // reconnect must not turn an uncertain submission into an editable or read-only screen.
+      const keepUncertain =
+        sameDeck && !submitted && ['SUBMITTING', 'UNCONFIRMED'].includes(current.phase);
       set({
         entry: { ...entry, roster, myStatus: submitted ? 'SUBMITTED' : 'PENDING' },
         roster,
@@ -155,16 +159,18 @@ export function createVotingStore() {
           : {}),
         phase: submitted
           ? 'SUBMITTED'
-          : current.readOnly
-            ? 'READ_ONLY'
-            : !sameDeck
-              ? 'SWIPE'
-              : ['LOADING', 'ERROR'].includes(current.phase)
-                ? current.cursor === entry.places.length
-                  ? 'REVIEW'
-                  : 'SWIPE'
-                : current.phase,
-        error: null,
+          : keepUncertain
+            ? current.phase
+            : current.readOnly
+              ? 'READ_ONLY'
+              : !sameDeck
+                ? 'SWIPE'
+                : ['LOADING', 'ERROR'].includes(current.phase)
+                  ? current.cursor === entry.places.length
+                    ? 'REVIEW'
+                    : 'SWIPE'
+                  : current.phase,
+        error: keepUncertain && current.phase === 'UNCONFIRMED' ? current.error : null,
       });
     },
     status: (scope, snapshot) => {
@@ -366,13 +372,11 @@ export function createVotingStore() {
     setReadOnly: (value) => {
       const s = get();
       if (['SUBMITTED', 'TERMINATED'].includes(s.phase)) return;
-      if (['SUBMITTING', 'UNCONFIRMED'].includes(s.phase)) {
-        set({ readOnly: value });
-        return;
-      }
-      // A blocking ERROR must not be unlocked (or hidden) by an ownership change;
-      // recover() applies the flag once the error is resolved.
-      if (s.phase === 'ERROR') {
+      // A blocking ERROR must not be unlocked (or hidden) by an ownership change, and an in-flight
+      // or unconfirmed POST must not change phase. The flag is kept: if the request fails,
+      // submitFailed() returns to READ_ONLY instead of an editable REVIEW (two tabs editing),
+      // and recover() applies the flag once the error is resolved.
+      if (['ERROR', 'SUBMITTING', 'UNCONFIRMED'].includes(s.phase)) {
         set({ readOnly: value });
         return;
       }

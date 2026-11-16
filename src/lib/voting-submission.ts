@@ -18,6 +18,7 @@ export function watchVotingSubmission(
   let body: SubmitBallotBody | undefined;
   let identity: string | undefined;
   let lastRound: string | undefined;
+  let lastChecked: string | undefined;
   const key = (roundId: string) => `swipeat:vote-submit:${scope.participantId}:${roundId}`;
   const own = () => {
     const current = getSession(scope.roomCode);
@@ -104,6 +105,10 @@ export function watchVotingSubmission(
       return;
     }
     if (!['SWIPE', 'REVIEW', 'READ_ONLY', 'CONFIRM'].includes(s.phase)) return;
+    // The marker only matters when the phase or the deck changes, not on every swipe.
+    const checked = `${id}|${s.phase}`;
+    if (checked === lastChecked) return;
+    lastChecked = checked;
     try {
       const raw = localStorage.getItem(key(s.entry.roundId));
       if (!raw) return;
