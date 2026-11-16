@@ -41,6 +41,7 @@ interface VotingState {
   recovering: boolean;
   reconnecting: boolean;
   readOnly: boolean;
+  draftStorageUnavailable: boolean;
   activate: (scope: VotingScope) => void;
   recover: (scope: VotingScope, entry: VotingEntryDto, status?: VotingStatusDto) => void;
   status: (scope: VotingScope, snapshot: VotingStatusDto) => void;
@@ -81,6 +82,7 @@ const empty = {
   recovering: false,
   reconnecting: false,
   readOnly: false,
+  draftStorageUnavailable: false,
 };
 export function createVotingStore() {
   return create<VotingState>((set, get) => ({

@@ -343,6 +343,9 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
     const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
     renderPage();
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
+    // The draft observer clears drafts once Submitted is known, so compare against that baseline.
+    await settle();
+    const clearsBefore = clearSpy.mock.calls.length;
 
     emit('voting:terminated', {
       roundId: '00000000-0000-4000-8000-0000000000ff',
@@ -351,7 +354,8 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
     await settle();
 
     expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
-    expect(clearSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText('Lobby Page')).not.toBeInTheDocument();
+    expect(clearSpy.mock.calls.length).toBe(clearsBefore);
   });
 
   it('keys the page by roomCode so credentials of another room are never reused', async () => {
