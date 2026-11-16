@@ -58,7 +58,7 @@ function createLockManager(): LockManagerLike {
     if (holders.has(name)) return;
     const index = queue.findIndex((r) => r.name === name && !r.signal?.aborted);
     if (index < 0) return;
-    grant(queue.splice(index, 1)[0]);
+    grant(queue.splice(index, 1)[0]!);
   }
 
   return {
