@@ -7,6 +7,8 @@ import { useVotingStore, type VotingStore } from '../stores/voting';
 import { clearSession, getSession, type StoredSession } from './session';
 import type { LobbySocket } from './socket';
 import { votingErrorState } from './voting-errors';
+import { watchVotingDraft } from './voting-draft-sync';
+import { clearVoteDrafts, shouldDeleteDraftAfterFailure } from './vote-draft';
 
 interface Options {
   scopeId?: string;
@@ -16,6 +18,8 @@ interface Options {
   useMock?: boolean;
   socket?: LobbySocket;
   onWaiting?: () => void;
+  /** Called for every voting:terminated of the current round, after the store was updated. */
+  onTerminated?: (reason: string) => void;
   onSessionEnded?: () => void;
 }
 /** One scoped observer; events are hints, REST verifies entry/eligibility on recovery. */
@@ -27,6 +31,7 @@ export function watchVoting({
   useMock = env.useMock,
   socket,
   onWaiting,
+  onTerminated,
   onSessionEnded,
 }: Options) {
   const scope = { id: scopeId, roomCode, participantId: session.participantId };
@@ -38,6 +43,13 @@ export function watchVoting({
   let expiresAt: number | undefined;
   let lastSyncedAt: number | undefined;
   const own = () => !stopped && store.getState().scope === scope;
+  const stopDraft = watchVotingDraft(store, scope, () => {
+    const current = getSession(roomCode);
+    return (
+      current?.participantId === session.participantId &&
+      current.participantToken === session.participantToken
+    );
+  });
   function valid() {
     if (!own()) return false;
     const current = getSession(roomCode);
@@ -59,9 +71,13 @@ export function watchVoting({
   }
   function report(code: string, httpStatus?: number) {
     if (!own()) return;
+    if (shouldDeleteDraftAfterFailure(httpStatus)) clearVoteDrafts(scope.participantId);
     if (votingErrorState(code) === 'TERMINATED') {
       store.getState().terminate(scope, code);
       if (code === 'NOT_ROUND_PARTICIPANT') onWaiting?.();
+    } else if (httpStatus === 401) {
+      // Whatever the code, a 401 means the session is gone for good.
+      store.getState().terminate(scope, 'INVALID_SESSION');
     } else store.getState().fail(scope, code, httpStatus);
   }
   async function refresh() {
@@ -136,9 +152,16 @@ export function watchVoting({
       return;
     }
     if (parsed.data.roundId === store.getState().entry?.roundId) {
-      controller?.abort();
-      store.getState().terminate(scope, parsed.data.reason);
-      if (parsed.data.reason === 'ROUND_CANCELLED') onWaiting?.();
+      const { reason } = parsed.data;
+      // The round moved on to Epic 4: an accepted ballot stays accepted (BR-18), so a
+      // Submitted voter keeps the Submitted/Waiting view instead of a terminal screen.
+      const keepSubmitted = reason === 'ROUND_ADVANCED' && store.getState().phase === 'SUBMITTED';
+      if (!keepSubmitted) {
+        controller?.abort();
+        store.getState().terminate(scope, reason);
+      }
+      if (reason === 'ROUND_CANCELLED') onWaiting?.();
+      onTerminated?.(reason);
     }
   }
   function closed(payload: unknown) {
@@ -238,7 +261,15 @@ export function watchVoting({
     scope,
     stop() {
       if (stopped) return;
+      // Explicit Leave clears the room session before route unmount; ordinary
+      // navigation/refresh keeps it and must retain the unfinished draft.
+      if (
+        store.getState().scope === scope &&
+        getSession(roomCode)?.participantToken !== session.participantToken
+      )
+        clearVoteDrafts(scope.participantId);
       stopped = true;
+      stopDraft();
       revision++;
       controller?.abort();
       clearTimeout(expiry);

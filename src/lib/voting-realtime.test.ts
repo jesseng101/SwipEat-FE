@@ -8,7 +8,8 @@ import { createVotingStore } from '../stores/voting';
 import { acceptedBallot, votingEntry, votingStatus } from '../test/voting-fixtures';
 import { FakeLobbySocket } from '../test/lobby-socket';
 import type { LobbySocket } from './socket';
-import { saveSession } from './session';
+import { clearSession, saveSession } from './session';
+import { voteDraftKey } from './vote-draft';
 import { watchVoting } from './voting-realtime';
 
 const session = {
@@ -48,6 +49,40 @@ async function open() {
   return { store, observer };
 }
 describe('T03 voting realtime lifecycle', () => {
+  it('does not let an obsolete observer cleanup erase a replacement session draft', async () => {
+    const { store, observer } = await open();
+    const replacement = { ...observer.scope };
+    store.getState().activate(replacement);
+    store.getState().recover(replacement, votingEntry());
+    saveSession('FIVE00', { ...session, participantToken: 'replacement-token' });
+    const key = voteDraftKey(session.participantId, votingEntry().roundId);
+    localStorage.setItem(key, 'replacement-private-draft');
+    observer.stop();
+    expect(localStorage.getItem(key)).toBe('replacement-private-draft');
+    expect(store.getState().scope).toBe(replacement);
+  });
+  it('clears the draft when an explicit Leave clears the session before unmount', async () => {
+    const { store, observer } = await open();
+    store.getState().choose('place-1', 'LIKE');
+    const key = voteDraftKey(session.participantId, votingEntry().roundId);
+    expect(localStorage.getItem(key)).not.toBeNull();
+    clearSession('FIVE00');
+    observer.stop();
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+  it.each([403, 410])('clears persisted choices on an HTTP %i voting rejection', async (status) => {
+    const { store, observer } = await open();
+    store.getState().choose('place-1', 'LIKE');
+    const key = voteDraftKey(session.participantId, votingEntry().roundId);
+    server.use(
+      http.get(api, () =>
+        HttpResponse.json({ error: { code: 'HTTP_ERROR', message: 'private' } }, { status }),
+      ),
+    );
+    await observer.refresh();
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(store.getState().phase).toBe('ERROR');
+  });
   it.each(['DECK_INVALID', 'ROUND_NOT_READY', 'DECK_MISMATCH'])(
     'blocks an active deck after a definitive background %s response',
     async (code) => {
@@ -211,6 +246,64 @@ describe('T03 voting realtime lifecycle', () => {
       reason: 'ELIGIBILITY_LOST',
     });
     expect(store.getState().termination).toBe('ELIGIBILITY_LOST');
+  });
+  it('reports every current-round termination and keeps a Submitted voter on ROUND_ADVANCED', async () => {
+    const onTerminated = vi.fn();
+    const store = createVotingStore();
+    observers.push(
+      watchVoting({
+        roomCode: 'FIVE00',
+        session,
+        store,
+        useMock: false,
+        socket: socket as unknown as LobbySocket,
+        onTerminated,
+      }),
+    );
+    await waitFor(() => expect(store.getState().phase).toBe('SWIPE'));
+    await waitFor(() => expect(store.getState().recovering).toBe(false));
+
+    // Not submitted: the round advancing ends the vote.
+    socket.server('voting:terminated', {
+      roundId: votingEntry().roundId,
+      reason: 'ROUND_ADVANCED',
+    });
+    expect(store.getState().phase).toBe('TERMINATED');
+    expect(onTerminated).toHaveBeenCalledWith('ROUND_ADVANCED');
+
+    // Submitted: an accepted ballot stays accepted (BR-18), so the Submitted view is kept.
+    const submitted = createVotingStore();
+    observers.push(
+      watchVoting({
+        roomCode: 'FIVE00',
+        session,
+        store: submitted,
+        useMock: false,
+        socket: socket as unknown as LobbySocket,
+        onTerminated,
+      }),
+    );
+    await waitFor(() => expect(submitted.getState().phase).toBe('SWIPE'));
+    await waitFor(() => expect(submitted.getState().recovering).toBe(false));
+    submitted.getState().accept(submitted.getState().scope!);
+    onTerminated.mockClear();
+    socket.server('voting:terminated', {
+      roundId: votingEntry().roundId,
+      reason: 'ROUND_ADVANCED',
+    });
+    expect(submitted.getState().phase).toBe('SUBMITTED');
+    expect(onTerminated).toHaveBeenCalledWith('ROUND_ADVANCED');
+  });
+  it('treats any 401 as a terminated session', async () => {
+    const { store, observer } = await open();
+    server.use(
+      http.get(api, () =>
+        HttpResponse.json({ error: { code: 'UNAUTHORIZED', message: 'x' } }, { status: 401 }),
+      ),
+    );
+    await observer.refresh();
+    expect(store.getState().phase).toBe('TERMINATED');
+    expect(store.getState().termination).toBe('INVALID_SESSION');
   });
   it('recovers authoritative acceptance on reconnect without submitting any ballot', async () => {
     const { store } = await open();
