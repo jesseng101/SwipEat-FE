@@ -34,9 +34,18 @@ export default defineConfig({
     // `npx playwright install --with-deps chromium` and the bundled Chromium is used.
     ...(process.env.CI ? {} : { channel: 'chrome' }),
   },
+  // With VITE_ENABLE_EPIC3_VOTING=true the deck route always hands over to /vote, so the EPIC 2
+  // specs (which read the deck screen) cannot run on that build: run `--project=epic2` on a
+  // voting-off build and `--project=epic3` (specs 14 and 15) on a voting-on build.
   projects: [
     {
       name: 'epic2',
+      testIgnore: /1[45]-voting.*.spec.ts/,
+      use: { ...devices['Desktop Chrome'], channel: process.env.CI ? undefined : 'chrome' },
+    },
+    {
+      name: 'epic3',
+      testMatch: /1[45]-voting.*.spec.ts/,
       use: { ...devices['Desktop Chrome'], channel: process.env.CI ? undefined : 'chrome' },
     },
   ],

@@ -67,6 +67,8 @@ Selectors use the existing `data-testid` attributes (`criteria-form`, `group-gen
 
 ## EPIC 3 voting (E3-T17)
 
+Two Playwright projects split the suite by build: `epic2` (`npm run test:playwright`, specs 01–13) needs a build with `VITE_ENABLE_EPIC3_VOTING=false`, because with voting on the deck route hands over to `/vote`; `epic3` (`npm run test:integration:epic3`, specs 14–15) needs it `true`. The staging deployment enables voting, so on staging only `epic3` applies; run the EPIC 2 specs against a local voting-off build.
+
 `14-voting.spec.ts` drives the voting flow (swipe → review → confirm → submitted, second tab and Take Over, leave mid-vote) with the real backend. It needs a frontend built with `VITE_ENABLE_EPIC3_VOTING=true`, which the staging deployment does not have yet, so run it against a local frontend that talks to the staging backend. `vite.config.ts` can proxy `/api` and `/socket.io` to a deployed backend (and sets the staging `Origin`, so CORS does not block `localhost`):
 
 ```bash
