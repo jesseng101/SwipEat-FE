@@ -451,6 +451,16 @@ describe('context realtime/recovery owner', () => {
     await vi.waitFor(() => expect(store.getState().error).toBe('GENERATION_FAILED'));
     expect(JSON.stringify(store.getState())).not.toContain('SQL secret');
   });
+  it('keeps CATALOG_UNAVAILABLE (empty place catalog) after recovering COLLECTING', async () => {
+    const { store } = start();
+    await vi.waitFor(() => expect(store.getState().state).not.toBeNull());
+    socket.server('deck:failed', {
+      roundNo: 1,
+      error: { code: 'CATALOG_UNAVAILABLE', message: 'no data' },
+    });
+    await vi.waitFor(() => expect(getContextState).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(store.getState().error).toBe('CATALOG_UNAVAILABLE'));
+  });
   it('does not carry generation failure feedback into a new round', async () => {
     const { store, connection } = start();
     await connection.refresh();

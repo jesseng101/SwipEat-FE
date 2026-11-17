@@ -496,6 +496,36 @@ describe('T13 group completion status', () => {
     fireEvent.click(screen.getByTestId('group-generate'));
     await screen.findByRole('heading', { name: 'Evaluate places' });
   });
+  it('tells the group the place data is missing (CATALOG_UNAVAILABLE), not that criteria failed', async () => {
+    await submissions([1, 2, 3, 4, 5]);
+    await open();
+    server.use(
+      http.post(
+        generateUrl,
+        async () => {
+          const job = await mockRoomStore.run(() =>
+            mockContextStore.run(() => mockContextStore.beginGenerate(code, token(), {})),
+          );
+          if ('existing' in job) throw new Error('Expected a new job');
+          await mockRoomStore.run(() =>
+            mockContextStore.run(() =>
+              mockContextStore.finishGenerate(code, job, 'GENERATION_FAILED'),
+            ),
+          );
+          return HttpResponse.json(
+            { error: { code: 'CATALOG_UNAVAILABLE', message: 'places is empty' } },
+            { status: 503 },
+          );
+        },
+        { once: true },
+      ),
+    );
+    fireEvent.click(screen.getByTestId('group-generate'));
+    await screen.findByRole('heading', { name: 'Place data is not available' });
+    expect(screen.queryByText('places is empty')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'No matching places' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('group-generate')).toBeEnabled());
+  });
   it('disables progression during reconnect and recovery', async () => {
     await submissions([1, 2, 3, 4, 5]);
     await open();

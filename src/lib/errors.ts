@@ -40,6 +40,7 @@ const errorMessages = {
   GENERATION_IN_PROGRESS: 'The group’s places are being prepared. Please wait.',
   NO_MATCHING_PLACES: 'No places match the group’s mandatory constraints.',
   GENERATION_FAILED: 'Could not prepare the group’s places. Please try again.',
+  CATALOG_UNAVAILABLE: 'Place data is not available right now. Please try again later.',
   DECK_INVALID: 'The group’s places could not be loaded. No votes were recorded.',
   NOT_ROUND_PARTICIPANT: 'A round is in progress. You will join the next one.',
   ROUND_NOT_READY: 'The voting round is not ready yet. Please wait.',
@@ -107,4 +108,17 @@ export function getValidationMessage({ field, rule }: ErrorDetail): string {
   }
 
   return 'Please check this value and try again.';
+}
+
+/** Both end in the retryable WF-05 "could not generate" state; CATALOG_UNAVAILABLE = empty catalog. */
+export const GENERATION_FAILURE_CODES = ['GENERATION_FAILED', 'CATALOG_UNAVAILABLE'] as const;
+export type GenerationFailureCode = (typeof GENERATION_FAILURE_CODES)[number];
+export function isGenerationFailure(
+  code: string | null | undefined,
+): code is GenerationFailureCode {
+  return (
+    code !== null &&
+    code !== undefined &&
+    (GENERATION_FAILURE_CODES as readonly string[]).includes(code)
+  );
 }
