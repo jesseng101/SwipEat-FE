@@ -313,7 +313,7 @@ export interface ContextServerToClientEvents {
   'deck:no-match': (payload: { status: ContextStatusDto }) => void;
   'deck:failed': (payload: {
     roundNo: number;
-    error: { code: 'GENERATION_FAILED'; message: string };
+    error: { code: 'GENERATION_FAILED' | 'CATALOG_UNAVAILABLE'; message: string };
   }) => void;
 }
 

@@ -1,9 +1,10 @@
 import type { ContextStateDto } from '../api/types';
 import { env } from '../config/env';
+import { isGenerationFailure } from './errors';
 import type { ContextScope, ContextStore } from '../stores/context';
 
 export function isBlockingContextError(code: string | null): boolean {
-  return code !== null && !['GENERATION_FAILED', 'NO_MATCHING_PLACES'].includes(code);
+  return code !== null && !isGenerationFailure(code) && code !== 'NO_MATCHING_PLACES';
 }
 
 /** Recheck live recovery/ownership before accepting local edits or sending a write. */

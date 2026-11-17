@@ -223,5 +223,8 @@ export const contextStatusChangedSchema = z.object({
 }) satisfies z.ZodType<ContextStatusChangedPayload>;
 export const roundEventSchema = z.object({ roundNo: z.number().int().positive() });
 export const deckFailedSchema = roundEventSchema.extend({
-  error: z.object({ code: z.literal('GENERATION_FAILED'), message: z.string() }),
+  error: z.object({
+    code: z.enum(['GENERATION_FAILED', 'CATALOG_UNAVAILABLE']),
+    message: z.string(),
+  }),
 });

@@ -1,7 +1,14 @@
 import { getErrorMessage } from '../lib/errors';
 
 /** Phase-level feedback only: the contract does not publish per-step progress. */
-export function GenerationFeedback({ kind }: { kind: 'generating' | 'no-match' | 'failed' }) {
+export function GenerationFeedback({
+  kind,
+  code,
+}: {
+  kind: 'generating' | 'no-match' | 'failed';
+  /** For kind="failed": GENERATION_FAILED (default) or CATALOG_UNAVAILABLE (empty place catalog). */
+  code?: string | null;
+}) {
   if (kind === 'generating')
     return (
       <div className="space-y-4">
@@ -32,11 +39,16 @@ export function GenerationFeedback({ kind }: { kind: 'generating' | 'no-match' |
   if (kind === 'failed')
     return (
       <div role="alert" className="space-y-2 rounded-2xl border border-line bg-field p-5">
-        <h2 className="font-bold">Could not generate the deck</h2>
-        <p className="text-sm">{getErrorMessage('GENERATION_FAILED')}</p>
+        <h2 className="font-bold">
+          {code === 'CATALOG_UNAVAILABLE'
+            ? 'Place data is not available'
+            : 'Could not generate the deck'}
+        </h2>
+        <p className="text-sm">{getErrorMessage(code ?? 'GENERATION_FAILED')}</p>
         <p className="text-sm text-muted">
-          No partial deck was published. Submitted criteria have been kept. The host can retry when
-          the group is ready.
+          {code === 'CATALOG_UNAVAILABLE'
+            ? 'This is not a problem with your criteria. No deck was published and your criteria have been kept. The host can retry once place data is available.'
+            : 'No partial deck was published. Submitted criteria have been kept. The host can retry when the group is ready.'}
         </p>
       </div>
     );
