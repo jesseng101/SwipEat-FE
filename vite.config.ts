@@ -1,6 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { Agent as HttpsAgent } from 'node:https';
 
 const workerLimit = process.env.VITEST_MAX_WORKERS?.trim();
 const maxWorkers = workerLimit ? Number(workerLimit) : undefined;
@@ -13,6 +14,13 @@ if (maxWorkers !== undefined && (!Number.isSafeInteger(maxWorkers) || maxWorkers
 // /api and /socket.io are forwarded and the Origin is rewritten to the staging frontend.
 const proxyTarget = process.env.DEV_PROXY_TARGET?.trim();
 const proxyOrigin = process.env.DEV_PROXY_ORIGIN?.trim() || 'https://swipeat-staging.vercel.app';
+// The dev proxy speaks HTTP/1.1, including the WebSocket upgrade. Advertise that
+// protocol and reuse authenticated TLS connections instead of repeated handshakes.
+// Certificate verification stays enabled; local HTTP backends need no HTTPS agent.
+const proxyAgent =
+  proxyTarget && new URL(proxyTarget).protocol === 'https:'
+    ? new HttpsAgent({ keepAlive: true, ALPNProtocols: ['http/1.1'] })
+    : undefined;
 const proxy = proxyTarget
   ? Object.fromEntries(
       ['/api', '/socket.io'].map((path) => [
@@ -21,6 +29,7 @@ const proxy = proxyTarget
           target: proxyTarget,
           changeOrigin: true,
           ws: true,
+          agent: proxyAgent,
           configure: (p: {
             on: (
               event: string,
@@ -41,6 +50,9 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy,
+    // Playwright writes HTML trace resources here while the app is running.
+    // Watching them would reload the application in the middle of a real flow.
+    watch: { ignored: ['**/artifacts/**'] },
   },
   test: {
     environment: 'jsdom',
@@ -52,6 +64,8 @@ export default defineConfig({
     env: {
       VITE_API_URL: 'http://localhost:4000',
       VITE_USE_MOCK: 'false',
+      // Epic 3 tests opt in explicitly; staging's build flag must not alter Epic 2 assertions.
+      VITE_ENABLE_EPIC3_VOTING: 'false',
     },
   },
 });

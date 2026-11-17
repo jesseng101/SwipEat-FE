@@ -97,7 +97,9 @@ function VotingConnection({ code }: { code: string }) {
         ?.focus();
     } else if (
       ownsScope &&
-      ['REVIEW', 'UNCONFIRMED', 'SUBMITTED', 'SUBMITTING'].includes(state.phase)
+      ['REVIEW', 'UNCONFIRMED', 'SUBMITTED', 'SUBMITTING', 'ERROR', 'TERMINATED'].includes(
+        state.phase,
+      )
     )
       heading.current?.focus();
     previousPhase.current = state.phase;
@@ -108,15 +110,19 @@ function VotingConnection({ code }: { code: string }) {
       <RoomErrorState code={state.termination!} />
     ) : (
       <section data-testid="voting-terminal">
-        <h1 className="text-2xl font-bold">Voting has ended</h1>
-        <p>{getVotingErrorMessage(state.termination ?? 'CONTEXT_NOT_STARTED')}</p>
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">
+          Voting has ended
+        </h1>
+        <p role="alert">{getVotingErrorMessage(state.termination ?? 'CONTEXT_NOT_STARTED')}</p>
         <Link to={`/room/${code}`}>Return to Lobby</Link>
       </section>
     );
   if (state.phase === 'ERROR')
     return (
       <section>
-        <h1 className="text-2xl font-bold">Unable to load voting</h1>
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-bold">
+          Unable to load voting
+        </h1>
         <p role="alert">{getVotingErrorMessage(state.error ?? 'INTERNAL_ERROR')}</p>
         <button
           type="button"

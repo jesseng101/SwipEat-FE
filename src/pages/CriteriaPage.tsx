@@ -77,7 +77,10 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
   const [options, setOptions] = useState<OptionsView>({ phase: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState<'draft' | 'submit' | 'edit' | null>(null);
-  const [submittedVersion, setSubmittedVersion] = useState<number | null>(null);
+  const [submittedIntent, setSubmittedIntent] = useState<{
+    version: number;
+    participantToken: string;
+  } | null>(null);
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
@@ -140,17 +143,29 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
     // A newer socket recovery can supersede the refresh awaited by write(). Keep
     // the acknowledged submit intent until recovery settles instead of dropping it.
     // A newer record or unsaved edit must never be navigated away from.
+    // A successful submit is authoritative even if its follow-up read fails.
+    // Routing to public Status must not share the stricter guard for new writes;
+    // Status keeps those writes disabled until recovery succeeds.
+    const activeSession = submittedIntent ? getSession(scope.roomCode) : null;
+    const acknowledgedRound =
+      ctx.scope === scope &&
+      ctx.state?.round?.roundNo === roundNo &&
+      ctx.state.me.inRound &&
+      ['COLLECTING', 'NO_MATCH'].includes(ctx.state.round.phase);
+    const readFailed = ['NETWORK_ERROR', 'INTERNAL_ERROR', 'HTTP_ERROR'].includes(ctx.error ?? '');
     if (
-      submittedVersion !== null &&
+      submittedIntent !== null &&
+      activeSession?.participantId === scope.participantId &&
+      activeSession.participantToken === submittedIntent.participantToken &&
       !pending &&
-      canEditCriteria(ctx, scope, roundNo) &&
+      (canEditCriteria(ctx, scope, roundNo) || (acknowledgedRound && readFailed)) &&
       ctx.state?.myCriteria?.status === 'SUBMITTED' &&
-      ctx.state.myCriteria.version === submittedVersion &&
+      ctx.state.myCriteria.version === submittedIntent.version &&
       !ctx.localDraft &&
       !ctx.conflict
     )
       navigate(`/room/${scope.roomCode}/status`, { replace: true });
-  }, [ctx, navigate, pending, roundNo, scope, submittedVersion]);
+  }, [ctx, navigate, pending, roundNo, scope, submittedIntent]);
   useEffect(() => {
     if (!pending && focusServerError.current) {
       focusServerError.current = false;
@@ -168,7 +183,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
     const current = useContextStore.getState();
     if (!canEditCriteria(current, scope, roundNo)) return;
     const next = { ...input, [field]: value };
-    setSubmittedVersion(null);
+    setSubmittedIntent(null);
     ctx.editDraft(next);
     setSearchParams({ edit: 'true' }, { replace: true });
     setServerErrors((previous) => {
@@ -202,7 +217,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
     const controller = new AbortController();
     request.current = controller;
     setPending(mode);
-    setSubmittedVersion(null);
+    setSubmittedIntent(null);
     setServerErrors({});
     setError(null);
     setNotice(null);
@@ -228,7 +243,11 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
       );
       if (controller.signal.aborted || !ownsRound()) return;
       const accepted = useContextStore.getState().confirmCriteria(scope, roundNo, criteria, sent);
-      if (accepted && mode === 'submit') setSubmittedVersion(criteria.version);
+      if (accepted && mode === 'submit')
+        setSubmittedIntent({
+          version: criteria.version,
+          participantToken: session.participantToken,
+        });
       await actions.refresh();
       if (controller.signal.aborted || !ownsRound()) return;
       if (!accepted) return;
@@ -346,7 +365,7 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
             disabled={Boolean(pending)}
             onClick={() => {
               ctx.acceptServerCriteria();
-              setSubmittedVersion(null);
+              setSubmittedIntent(null);
               setServerErrors({});
               setAttemptedSubmit(false);
               setError(null);

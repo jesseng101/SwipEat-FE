@@ -261,20 +261,23 @@ describe('T15 recovery without the T11 Lobby entry dependency', () => {
     await waitFor(() => expect(radius('10 km')).toBeEnabled());
     expect(radius('5 km')).toBeChecked();
   });
-  it('keeps a successful submission on the form if follow-up recovery fails', async () => {
+  it('shows Status for an acknowledged submit even when its follow-up read fails, without unlocking writes', async () => {
     const router = await open();
     server.use(http.get(stateUrl, () => HttpResponse.error(), { once: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit Criteria' }));
     await screen.findByText(
       'Could not connect. Please check your internet connection and try again.',
     );
-    expect(router.state.location.pathname).toBe(`/room/${code}/criteria`);
-    expect(screen.getByRole('button', { name: 'Submit Criteria' })).toBeDisabled();
-    expect((await getMyCriteria(code, token))?.status).toBe('SUBMITTED');
+    await screen.findByRole('heading', { name: 'Group completion' });
+    expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+    expect(screen.queryByRole('button', { name: 'Submit Criteria' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('group-generate')).toBeDisabled();
+    const accepted = await getMyCriteria(code, token);
+    expect(accepted?.status).toBe('SUBMITTED');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Submit Criteria' })).toBeEnabled(),
-    );
+    await waitFor(() => expect(useContextStore.getState().error).toBeNull());
+    expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+    expect((await getMyCriteria(code, token))?.version).toBe(accepted?.version);
   });
   it('reconciles another tab’s newer saved version without discarding unsaved edits', async () => {
     await open();

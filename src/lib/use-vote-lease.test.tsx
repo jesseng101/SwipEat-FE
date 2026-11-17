@@ -43,6 +43,22 @@ beforeEach(() => {
 });
 
 describe('useVoteLease', () => {
+  it('Take Over cannot replace an unconfirmed ballot with another saved draft', () => {
+    foreignLease();
+    const { result } = renderHook(() => useVoteLease());
+    const choices = Object.fromEntries(entry.places.map((p) => [p.placeId, 'PASS' as const]));
+    act(() =>
+      useVotingStore.setState({ phase: 'UNCONFIRMED', choices, cursor: entry.places.length }),
+    );
+    saveVoteDraft(savedDraft());
+    act(() => result.current.takeOver());
+    expect(result.current.role).toBe('EDITOR');
+    expect(useVotingStore.getState()).toMatchObject({
+      phase: 'UNCONFIRMED',
+      choices,
+      cursor: entry.places.length,
+    });
+  });
   it('a lone tab edits normally and owns the lease', () => {
     const { result } = renderHook(() => useVoteLease());
     expect(result.current.role).toBe('EDITOR');

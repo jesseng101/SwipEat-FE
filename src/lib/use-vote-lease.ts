@@ -26,7 +26,9 @@ function dataOnly<T extends { phase: unknown }>(state: T): Omit<T, 'phase'> {
  */
 function restoreLatestDraft() {
   const { entry, phase } = useVotingStore.getState();
-  if (!entry || ['SUBMITTING', 'SUBMITTED', 'TERMINATED'].includes(phase)) return;
+  // An uncertain send owns an already confirmed ballot. A takeover may change
+  // editing ownership, but must not replace that ballot while its result is unknown.
+  if (!entry || ['SUBMITTING', 'UNCONFIRMED', 'SUBMITTED', 'TERMINATED'].includes(phase)) return;
   const result = loadVoteDraft(entry);
   if (result.status === 'UNAVAILABLE') return;
   if (result.status === 'RESTORED') {
