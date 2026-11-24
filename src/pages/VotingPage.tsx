@@ -7,6 +7,7 @@ import { ConfirmVoteDialog } from '../components/ConfirmVoteDialog';
 import { watchVotingSubmission } from '../lib/voting-submission';
 import { isCompleteBallot } from '../lib/voting-ballot';
 import { BallotReview } from '../components/BallotReview';
+import { VotingHostControls } from '../components/VotingHostControls';
 import { VoteStatusPanel } from '../components/VoteStatusPanel';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { RoundLeaveControl } from '../components/RoundLeaveControl';
@@ -152,6 +153,13 @@ function VotingConnection({ code }: { code: string }) {
       ? current
       : null;
   };
+  const hostSession =
+    ownsScope &&
+    state.roster.some(
+      (member) => member.participantId === state.scope?.participantId && member.isHost,
+    )
+      ? getSession(code)
+      : null;
   return (
     <section className="space-y-5" data-testid="voting-page">
       <p
@@ -347,6 +355,16 @@ function VotingConnection({ code }: { code: string }) {
       )}
       {/* Public-only roster (name, Host, Pending/Submitted) read from the store. */}
       <VoteStatusPanel roster={state.roster} myParticipantId={state.scope?.participantId} />
+      {hostSession && (
+        <VotingHostControls
+          roomCode={code}
+          token={hostSession.participantToken}
+          participantId={hostSession.participantId}
+          onTerminal={(reason) => {
+            if (state.scope) useVotingStore.getState().terminate(state.scope, reason);
+          }}
+        />
+      )}
       <RoundLeaveControl roomCode={code} inRound={true} />
     </section>
   );

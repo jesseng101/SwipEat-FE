@@ -12,7 +12,7 @@ import {
   startContext,
   submitCriteria,
 } from '../api/context';
-import { getRoundResult } from '../api/result';
+import { forceFinishVoting, getRoundResult } from '../api/result';
 import { watchResult } from '../lib/result-realtime';
 import { useResultStore } from '../stores/result';
 import { waitFor } from '@testing-library/react';
@@ -45,6 +45,30 @@ async function ready(allergy = false, roomCode = code) {
 }
 
 describe('Epic 4 result recovery', () => {
+  it('checks Host authority and ballot minimum, then returns the same committed result on retry', async () => {
+    await ready();
+    await generateDeck(code, host, { proceedWithSubmittedOnly: true });
+    try {
+      setMockResult(code, 'voting', 1);
+      expect((await getContextState(code, host)).epic4?.hostActions).toEqual({
+        canForceFinish: false,
+        canAbandon: true,
+      });
+      expect((await getContextState(code, token(2))).epic4?.hostActions).toBeNull();
+      await expect(forceFinishVoting(code, token(2))).rejects.toMatchObject({ code: 'NOT_HOST' });
+      await expect(forceFinishVoting(code, host)).rejects.toMatchObject({
+        code: 'INSUFFICIENT_ACCEPTED_BALLOTS',
+      });
+      setMockResult(code, 'voting', 2);
+      const result = await forceFinishVoting(code, host);
+      expect(result).toMatchObject({ trigger: 'HOST_FORCE_FINISH', acceptedVoterCount: 2 });
+      expect(await getRoundResult(code, token(2))).toEqual(result);
+      expect(await forceFinishVoting(code, host)).toEqual(result);
+    } finally {
+      setMockResult(code, null);
+    }
+  });
+
   it('loads a mock result after the room notification', async () => {
     await ready();
     await generateDeck(code, host, { proceedWithSubmittedOnly: true });

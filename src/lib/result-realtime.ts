@@ -64,7 +64,12 @@ export function watchResult(
       minimumVersion = result.roomStateVersion;
       updateResult(scope, {
         result,
-        epic4: state.epic4 ?? null,
+        epic4: state.epic4
+          ? {
+              ...state.epic4,
+              hostActions: state.me.role === 'HOST' ? state.epic4.hostActions : null,
+            }
+          : null,
         version: result.roomStateVersion,
         error: null,
       });
@@ -114,6 +119,8 @@ export function watchResult(
     for (const event of resultEvents) socket.on(event, onEvent);
     socket.on('context:started', onStarted);
     socket.on('connect', onConnect);
+    socket.on('vote:status-changed', onConnect);
+    socket.on('lobby:state', onConnect);
     socket.on('room:expired', expired);
     socket.on('room:closed', closed);
     socket.on('session:ended', left);
@@ -131,6 +138,8 @@ export function watchResult(
         for (const event of resultEvents) socket.off(event, onEvent);
         socket.off('context:started', onStarted);
         socket.off('connect', onConnect);
+        socket.off('vote:status-changed', onConnect);
+        socket.off('lobby:state', onConnect);
         socket.off('room:expired', expired);
         socket.off('room:closed', closed);
         socket.off('session:ended', left);
