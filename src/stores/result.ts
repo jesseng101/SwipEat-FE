@@ -8,11 +8,21 @@ interface ResultState {
   result: RoundResultDto | null;
   epic4: Epic4ContextState | null;
   role: 'HOST' | 'GUEST' | null;
+  deckSize: number | null;
+  inRound: boolean;
   version: number;
   error: string | null;
 }
 
-const empty = { result: null, epic4: null, role: null, version: -1, error: null };
+const empty = {
+  result: null,
+  epic4: null,
+  role: null,
+  deckSize: null,
+  inRound: false,
+  version: -1,
+  error: null,
+};
 export const useResultStore = create<ResultState>(() => ({ scope: null, ...empty }));
 
 export function activateResult(scope: object) {

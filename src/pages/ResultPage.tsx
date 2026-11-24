@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 
 import { PlaceCard } from '../components/PlaceCard';
+import { RematchControls } from '../components/RematchControls';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { watchResult } from '../lib/result-realtime';
 import { useRoomTransport } from '../lib/room-transport';
@@ -18,7 +19,9 @@ function RoomResult({ roomCode }: { roomCode: string }) {
   const transport = useRoomTransport();
   const [pageScope] = useState(() => ({}));
   const [retry, setRetry] = useState(0);
-  const { scope, result, epic4, role, error } = useResultStore();
+  const [terminal, setTerminal] = useState<string | null>(null);
+  const observer = useRef<ReturnType<typeof watchResult> | null>(null);
+  const { scope, result, epic4, role, version, deckSize, inRound, error } = useResultStore();
 
   useEffect(() => {
     if (!session) return;
@@ -29,10 +32,15 @@ function RoomResult({ roomCode }: { roomCode: string }) {
       undefined,
       pageScope,
     );
-    return watcher.stop;
+    observer.current = watcher;
+    return () => {
+      observer.current = null;
+      watcher.stop();
+    };
   }, [roomCode, session, transport, pageScope, retry]);
 
   if (!session) return <Navigate to="/" replace />;
+  if (terminal) return <RoomErrorState code={terminal} />;
   if (pageScope === scope && error)
     return (
       <RoomErrorState
@@ -43,7 +51,12 @@ function RoomResult({ roomCode }: { roomCode: string }) {
     );
   const current = pageScope === scope ? result : null;
   if (current?.phase === 'CANCELLED' || current?.phase === 'COLLECTING')
-    return <Navigate to={`/room/${roomCode}`} replace />;
+    return (
+      <Navigate
+        to={`/room/${roomCode}${current.phase === 'COLLECTING' && inRound ? '/criteria' : ''}`}
+        replace
+      />
+    );
   if (!current || !('resultId' in current))
     return (
       <h1 role="status">
@@ -102,21 +115,20 @@ function RoomResult({ roomCode }: { roomCode: string }) {
           The tied result will be shown with the roulette.
         </p>
       )}
-      {noPositive && role && (
-        <div className="space-y-3 rounded-2xl border border-line bg-surface p-4">
-          <p className="text-sm text-muted">A new round can offer different venues.</p>
-          <button
-            type="button"
-            disabled
-            aria-describedby="rematch-unavailable"
-            className="min-h-12 rounded-xl border border-line px-4 py-2 text-sm font-semibold text-muted"
-          >
-            {role === 'HOST' ? 'Start New Round' : 'Request Rematch'}
-          </button>
-          <p id="rematch-unavailable" className="text-sm text-muted">
-            Rematch is not available yet.
-          </p>
-        </div>
+      {current.method !== 'ROULETTE' && role && (
+        <RematchControls
+          key={current.roundId}
+          roomCode={roomCode}
+          token={session.participantToken}
+          participantId={session.participantId}
+          role={role}
+          roundId={current.roundId}
+          version={version}
+          request={epic4?.rematchRequest ?? null}
+          deckSize={deckSize}
+          onRefresh={() => void observer.current?.refresh()}
+          onTerminal={setTerminal}
+        />
       )}
     </section>
   );

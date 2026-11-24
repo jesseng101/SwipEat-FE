@@ -1,4 +1,4 @@
-﻿import { render, screen } from '@testing-library/react';
+﻿import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +6,8 @@ import * as contextApi from '../api/context';
 import * as resultApi from '../api/result';
 import type { RoundResultDto } from '../api/result-schemas';
 import type { ParticipantRole } from '../api/types';
+import { RoomTransportContext } from '../lib/room-transport';
+import type { LobbySocket } from '../lib/socket';
 import { saveSession } from '../lib/session';
 import { deckFixture, stateFixture } from '../test/context-fixtures';
 import { ResultPage } from './ResultPage';
@@ -28,10 +30,17 @@ const direct = {
 } satisfies RoundResultDto;
 
 function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = place) {
+  const listeners = new Map<string, (payload: unknown) => void>();
+  const socket = {
+    connected: true,
+    on: vi.fn((event: string, fn: (payload: unknown) => void) => listeners.set(event, fn)),
+    off: vi.fn((event: string) => listeners.delete(event)),
+  } as unknown as LobbySocket;
+  const transport = { socketFor: () => socket, isReconnecting: () => false, disconnect: vi.fn() };
   const base = stateFixture();
   saveSession(roomCode, { participantId: base.me.participantId, participantToken: 'token_123' });
-  vi.spyOn(resultApi, 'getRoundResult').mockResolvedValue(result);
-  vi.spyOn(contextApi, 'getContextState').mockResolvedValue({
+  const resultRead = vi.spyOn(resultApi, 'getRoundResult').mockResolvedValue(result);
+  const contextRead = vi.spyOn(contextApi, 'getContextState').mockResolvedValue({
     ...base,
     round: {
       ...base.round!,
@@ -51,11 +60,16 @@ function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = pl
   });
   render(
     <MemoryRouter initialEntries={[`/room/${roomCode}/result`]}>
-      <Routes>
-        <Route path="/room/:roomCode/result" element={<ResultPage />} />
-      </Routes>
+      <RoomTransportContext.Provider value={transport}>
+        <Routes>
+          <Route path="/room/:roomCode/result" element={<ResultPage />} />
+          <Route path="/room/:roomCode/criteria" element={<h1>New Criteria</h1>} />
+          <Route path="/room/:roomCode" element={<h1>Lobby</h1>} />
+        </Routes>
+      </RoomTransportContext.Provider>
     </MemoryRouter>,
   );
+  return { listeners, contextRead, resultRead };
 }
 
 describe('Epic 4 Result page', () => {
@@ -96,7 +110,7 @@ describe('Epic 4 Result page', () => {
     );
     expect(await screen.findByRole('heading', { name: 'No venue received a Like' })).toBeVisible();
     expect(screen.getByText('No winner')).toBeVisible();
-    expect(screen.getByRole('button', { name: action })).toBeDisabled();
+    expect(screen.getByRole('button', { name: action })).toBeEnabled();
     expect(screen.queryByTestId('place-card')).not.toBeInTheDocument();
   });
 
@@ -111,6 +125,27 @@ describe('Epic 4 Result page', () => {
     show({ roundId: direct.roundId, roomStateVersion: 3, phase: 'TIE_ROULETTE' });
     expect(await screen.findByRole('status')).toHaveTextContent(/resolving/i);
     expect(screen.queryByTestId('place-card')).not.toBeInTheDocument();
+  });
+
+  it('sends a previously waiting member to criteria when the new round includes them', async () => {
+    const { listeners, contextRead, resultRead } = show(direct);
+    expect(await screen.findByRole('heading', { name: 'Winning venue' })).toBeVisible();
+    const context = stateFixture({ myCriteria: null });
+    const round = {
+      ...context.round!,
+      phase: 'COLLECTING' as const,
+      roundId: 'round-2',
+      previousRoundId: direct.roundId,
+      roomStateVersion: 5,
+    };
+    resultRead.mockResolvedValue({
+      roundId: round.roundId,
+      roomStateVersion: 5,
+      phase: 'COLLECTING',
+    });
+    contextRead.mockResolvedValue({ ...context, round });
+    act(() => listeners.get('context:started')?.({ status: { round } }));
+    expect(await screen.findByRole('heading', { name: 'New Criteria' })).toBeVisible();
   });
 
   it('offers recovery for a snapshot that does not match the committed winner', async () => {
