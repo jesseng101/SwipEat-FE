@@ -9,13 +9,13 @@ type Scenario =
 
 const scenarios = new Map<
   string,
-  { scenario: Scenario | null; version: number; roundId?: string }
+  { scenario: Scenario | null; version: number; acceptedCount?: number; roundId?: string }
 >();
 
-export function setMockResult(roomCode: string, scenario: Scenario | null) {
+export function setMockResult(roomCode: string, scenario: Scenario | null, acceptedCount?: number) {
   const code = roomCode.toUpperCase();
   const version = (scenarios.get(code)?.version ?? 0) + 1;
-  scenarios.set(code, { scenario, version });
+  scenarios.set(code, { scenario, version, acceptedCount });
   window.dispatchEvent(new CustomEvent(MOCK_RESULT_EVENT, { detail: code }));
 }
 
@@ -31,12 +31,28 @@ export function mockResultState(roomCode: string, token: string | null, state: C
   if (scenario === 'voting' || scenario === 'finalizing') {
     const phase = scenario === 'voting' ? 'VOTING' : 'FINALIZING';
     const roundDto = { ...state.round, roundId, roomStateVersion, phase } as const;
+    const includedCount = round.members.length;
+    const acceptedCount = Math.min(configured.acceptedCount ?? 2, includedCount);
+    const pendingCount = includedCount - acceptedCount;
     return {
       result: { roundId, roomStateVersion, phase },
       context: {
         ...state,
         round: roundDto,
         status: state.status && { ...state.status, round: roundDto },
+        epic4: {
+          resultPresentation: null,
+          votingProgress:
+            phase === 'VOTING' ? { includedCount, acceptedCount, pendingCount } : null,
+          hostActions:
+            phase === 'VOTING' && state.me.role === 'HOST'
+              ? {
+                  canForceFinish: acceptedCount >= 2 && pendingCount >= 1,
+                  canAbandon: acceptedCount <= 1 && pendingCount >= 1,
+                }
+              : null,
+          rematchRequest: null,
+        },
       },
     };
   }
@@ -55,7 +71,7 @@ export function mockResultState(roomCode: string, token: string | null, state: C
     trigger: forced ? 'HOST_FORCE_FINISH' : 'ALL_SUBMITTED',
     method: noPositive ? 'NONE' : scenario === 'tie' ? 'ROULETTE' : 'DIRECT_SCORE',
     includedVoterCount: round.members.length,
-    acceptedVoterCount: forced ? 2 : round.members.length,
+    acceptedVoterCount: forced ? (configured.acceptedCount ?? 2) : round.members.length,
     winnerPlaceId: winnerPlace?.placeId ?? null,
     winnerPlaceSnapshotRef: winnerPlace ? `${deckId}/${winnerPlace.placeId}` : null,
     tiedTopPlaceIds: tiedPlaces.map((place) => place.placeId),
