@@ -55,7 +55,12 @@ function entryBadgeLabel(state: EntryState): string {
 
 function getEntryState(participantCount: number, context: ContextStateDto | null): EntryState {
   if (context?.round) {
-    if (context.round.phase === 'DECK_READY') return 'completed';
+    if (
+      ['DECK_READY', 'VOTING', 'FINALIZING', 'TIE_ROULETTE', 'RESOLVED', 'NO_POSITIVE'].includes(
+        context.round.phase,
+      )
+    )
+      return 'completed';
     if (['COLLECTING', 'GENERATING', 'NO_MATCH'].includes(context.round.phase)) {
       return 'in-progress';
     }

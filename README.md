@@ -1433,3 +1433,22 @@ after that deployment.
 - **No `[MSW] Mocking enabled.` in the console** – check `VITE_USE_MOCK=true`, restart `npm run dev`, then hard-reload. Some embedded or private browser windows block service workers; the app then falls back to the real API and logs a warning.
 - **Port 5173 already in use** – stop the other process, or run `npm run dev -- --port 5174` and set the backend's `FRONTEND_URL` to match.
 - **CORS error when calling the backend** – the backend's `FRONTEND_URL` must be exactly `http://localhost:5173` (or the port you use).
+
+## Epic 4 frontend foundation (T14)
+
+Run Vite with `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`.
+Create a mock room with three members, submit criteria and generate a deck.
+In the browser console, use the room code of that mock room:
+
+```js
+const { setMockResult } = await import('/src/mocks/result-store.ts');
+setMockResult('FIVE00', 'direct');
+```
+
+Open `/room/FIVE00/result` in the same mock session. Switch fixtures to
+`voting`, `finalizing`, `tie`, `all-pass`, `forced`, or `forced-no-positive`
+to check recovery without a live backend. A tie fixture needs two deck places.
+The fixture triggers a refetch on the Result route. These fixtures are in-memory
+and reset on a full reload. The Result route currently shows the foundation
+placeholder. T16 supplies the presentation and T18 supplies the pending-voter
+end-of-round flow.

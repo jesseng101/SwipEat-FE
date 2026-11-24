@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { VotingErrorState, type VotingErrorKind } from '../components/VotingErrorState';
 import { VotingSubmittedView } from '../components/VotingSubmittedView';
 import { useRoomTransport } from '../lib/room-transport';
+import { watchResult } from '../lib/result-realtime';
 import { getSession } from '../lib/session';
 import { clearVoteDrafts } from '../lib/vote-draft';
 import { watchVoting } from '../lib/voting-realtime';
@@ -81,6 +82,26 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
     });
     return () => connection.stop();
   }, [roomCode, session, navigate, transport, scopeId, retryCount, clearDraft]);
+
+  useEffect(() => {
+    if (!roomCode || !session || !ownsScope || state.phase !== 'SUBMITTED') return;
+    const watcher = watchResult(
+      roomCode,
+      session.participantToken,
+      transport?.socketFor(session.participantToken),
+      (result) => {
+        if (['FINALIZING', 'TIE_ROULETTE', 'RESOLVED', 'NO_POSITIVE'].includes(result.phase))
+          navigate(`/room/${roomCode}/result`, { replace: true });
+        if (result.phase === 'CANCELLED') {
+          clearDraft();
+          navigate(`/room/${roomCode}`, { replace: true });
+        }
+      },
+      undefined,
+      false,
+    );
+    return watcher.stop;
+  }, [roomCode, session, ownsScope, state.phase, transport, navigate, clearDraft]);
 
   // Terminal states erase the local draft (BR-18, FR-34).
   useEffect(() => {

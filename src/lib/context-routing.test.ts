@@ -40,6 +40,23 @@ describe('context recovery routing', () => {
     state.me.inRound = false;
     expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00');
   });
+  it('opens Epic 4 results for waiting members and keeps the voting rollout flag', () => {
+    const state = stateFixture();
+    state.round!.phase = 'VOTING';
+    state.deck = deckFixture();
+    env.enableEpic3Voting = false;
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/deck');
+    env.enableEpic3Voting = true;
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/vote');
+
+    state.me.inRound = false;
+    state.deck = null;
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00');
+    for (const phase of ['FINALIZING', 'TIE_ROULETTE', 'RESOLVED', 'NO_POSITIVE'] as const) {
+      state.round!.phase = phase;
+      expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/result');
+    }
+  });
   it('keeps waiting participants and cancelled rounds in the Lobby', () => {
     const state = stateFixture();
     state.me.inRound = false;

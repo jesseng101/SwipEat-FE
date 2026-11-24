@@ -1,3 +1,6 @@
+import type { Epic4ContextState } from './context-schemas';
+import type { ResultRoundPhase } from './result-schemas';
+
 export type RoomStatus = 'ACTIVE' | 'EXPIRED' | 'CLOSED';
 
 export type ParticipantRole = 'HOST' | 'GUEST';
@@ -97,7 +100,7 @@ export interface ApiErrorResponse {
 // ─── EPIC 2 – copied from SwipEat-BE src/modules/context/context.types.ts ─────
 // Contract: SwipEat-BE docs/api-contract-epic2.md (v0.4.2). Shared DTOs unchanged from v0.4.0.
 
-export type RoundPhase = 'COLLECTING' | 'GENERATING' | 'NO_MATCH' | 'DECK_READY' | 'CANCELLED';
+export type RoundPhase = ResultRoundPhase;
 
 export type RadiusKm = 1 | 3 | 5 | 10 | 15;
 export type Budget = 'NO_PREFERENCE' | 'BUDGET' | 'MODERATE' | 'PREMIUM';
@@ -189,6 +192,9 @@ export type BlockingReason =
   'TOO_FEW_PARTICIPANTS' | 'NOT_ENOUGH_SUBMISSIONS' | 'NO_MATCH_UNCHANGED';
 
 export interface RoundDto {
+  roundId?: string;
+  previousRoundId?: string | null;
+  roomStateVersion?: number;
   roundNo: number;
   phase: RoundPhase;
   startedAt: string;
@@ -254,6 +260,7 @@ export type WaitingReason = 'JOINED_DURING_ROUND' | 'NOT_SUBMITTED_WHEN_PROCEEDE
 export type RoundParticipation = 'ROSTER' | 'INCLUDED' | 'EXCLUDED' | 'WAITING';
 
 export interface ContextStateDto {
+  epic4?: Epic4ContextState | null;
   /** Null = Lobby (no round, or the last one was cancelled) */
   round: RoundDto | null;
   me: {

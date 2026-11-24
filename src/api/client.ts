@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { env } from '../config/env';
 import { participantTokenSchema } from './schemas';
+import { resultRoundSnapshotSchema } from './result-schemas';
 import type { ErrorDetail } from './types';
 
 const errorResponseSchema = z.object({
@@ -10,6 +11,7 @@ const errorResponseSchema = z.object({
     message: z.string(),
     details: z.array(z.object({ field: z.string(), rule: z.string() })).optional(),
     acceptedBallot: z.unknown().optional(),
+    round: z.unknown().optional(),
   }),
 });
 
@@ -21,6 +23,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly details?: ErrorDetail[],
     readonly acceptedBallot?: unknown,
+    readonly round?: z.infer<typeof resultRoundSnapshotSchema>,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -101,8 +104,9 @@ export async function apiRequest<T = void>(
   if (!response.ok) {
     const parsed = errorResponseSchema.safeParse(payload);
     if (parsed.success) {
-      const { code, message, details, acceptedBallot } = parsed.data.error;
-      throw new ApiError(code, message, response.status, details, acceptedBallot);
+      const { code, message, details, acceptedBallot, round } = parsed.data.error;
+      const snapshot = resultRoundSnapshotSchema.safeParse(round);
+      throw new ApiError(code, message, response.status, details, acceptedBallot, snapshot.data);
     }
     throw new ApiError('HTTP_ERROR', 'The request could not be completed.', response.status);
   }

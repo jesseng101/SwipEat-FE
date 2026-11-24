@@ -12,6 +12,11 @@ import {
   startContext,
   submitCriteria,
 } from '../api/context';
+import { getRoundResult } from '../api/result';
+import { watchResult } from '../lib/result-realtime';
+import { useResultStore } from '../stores/result';
+import { waitFor } from '@testing-library/react';
+import { setMockResult } from './result-store';
 import { createRoom, getLobby, joinRoom, leaveRoom } from '../api/rooms';
 import { env } from '../config/env';
 import { criteriaInput } from '../test/context-fixtures';
@@ -38,6 +43,33 @@ async function ready(allergy = false, roomCode = code) {
     ),
   );
 }
+
+describe('Epic 4 result recovery', () => {
+  it('loads a mock result after the room notification', async () => {
+    await ready();
+    await generateDeck(code, host, { proceedWithSubmittedOnly: true });
+    const previousMock = env.useMock;
+    env.useMock = true;
+    const watcher = watchResult(code, host);
+    try {
+      await waitFor(() => expect(useResultStore.getState().result?.phase).toBe('DECK_READY'));
+      setMockResult(code, 'forced');
+      await waitFor(() =>
+        expect(useResultStore.getState().result).toMatchObject({
+          phase: 'RESOLVED',
+          trigger: 'HOST_FORCE_FINISH',
+          acceptedVoterCount: 2,
+        }),
+      );
+      expect(await getRoundResult(code, token(2))).toEqual(useResultStore.getState().result);
+      expect(useResultStore.getState().epic4?.resultPresentation?.winnerPlace).toBeTruthy();
+    } finally {
+      watcher.stop();
+      env.useMock = previousMock;
+      setMockResult(code, null);
+    }
+  });
+});
 
 describe('Epic 2 mock HTTP flows', () => {
   it('checks missing round before Host authority for Cancel and Generate (review #13)', async () => {
