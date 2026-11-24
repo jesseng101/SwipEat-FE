@@ -30,6 +30,7 @@ export interface PlaceCardProps {
   onViewDetailsChange?: (isOpen: boolean) => void;
   /** False when the parent owns a persistent live region for decisions/progress. */
   announceProgress?: boolean;
+  showProgress?: boolean;
 }
 
 /**
@@ -45,6 +46,7 @@ export function PlaceCard({
   className = '',
   onViewDetailsChange,
   announceProgress = true,
+  showProgress = true,
 }: PlaceCardProps) {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -84,10 +86,11 @@ export function PlaceCard({
       data-place-id={place.placeId}
       className={`mx-auto flex w-full max-w-md flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-md ${className}`}
     >
-      {/* Screen-reader polite announcement when card advances (FR-38, NFR-11) */}
-      <div aria-live={announceProgress ? 'polite' : undefined} className="sr-only">
-        {`Card ${currentIndex + 1} of ${totalCards}: ${place.name}`}
-      </div>
+      {showProgress && (
+        <div aria-live={announceProgress ? 'polite' : undefined} className="sr-only">
+          {`Card ${currentIndex + 1} of ${totalCards}: ${place.name}`}
+        </div>
+      )}
 
       {/* Top Banner / Image Section */}
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-stone-100">
@@ -129,15 +132,16 @@ export function PlaceCard({
           </>
         )}
 
-        {/* Visible Progress Badge (FR-38, NFR-11 - announced exactly once via sr-only polite live region above) */}
-        <div className="absolute top-3 left-3">
-          <span
-            data-testid="place-progress"
-            className="inline-flex items-center rounded-full border border-line/60 bg-surface/90 px-3 py-1 text-xs font-bold text-ink shadow-xs backdrop-blur-sm"
-          >
-            Card {currentIndex + 1} of {totalCards}
-          </span>
-        </div>
+        {showProgress && (
+          <div className="absolute top-3 left-3">
+            <span
+              data-testid="place-progress"
+              className="inline-flex items-center rounded-full border border-line/60 bg-surface/90 px-3 py-1 text-xs font-bold text-ink shadow-xs backdrop-blur-sm"
+            >
+              Card {currentIndex + 1} of {totalCards}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Card Content */}
@@ -146,7 +150,7 @@ export function PlaceCard({
         <div>
           <h2
             data-testid="place-name"
-            className="text-xl font-extrabold tracking-tight text-ink sm:text-2xl"
+            className="text-xl font-extrabold tracking-tight wrap-anywhere text-ink sm:text-2xl"
           >
             {place.name}
           </h2>

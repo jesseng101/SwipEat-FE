@@ -65,6 +65,7 @@ export function watchResult(
       updateResult(scope, {
         result,
         epic4: state.epic4 ?? null,
+        role: state.me.role,
         version: result.roomStateVersion,
         error: null,
       });

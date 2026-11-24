@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 
+import { PlaceCard } from '../components/PlaceCard';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { watchResult } from '../lib/result-realtime';
 import { useRoomTransport } from '../lib/room-transport';
@@ -17,7 +18,7 @@ function RoomResult({ roomCode }: { roomCode: string }) {
   const transport = useRoomTransport();
   const [pageScope] = useState(() => ({}));
   const [retry, setRetry] = useState(0);
-  const { scope, result, error } = useResultStore();
+  const { scope, result, epic4, role, error } = useResultStore();
 
   useEffect(() => {
     if (!session) return;
@@ -43,6 +44,80 @@ function RoomResult({ roomCode }: { roomCode: string }) {
   const current = pageScope === scope ? result : null;
   if (current?.phase === 'CANCELLED' || current?.phase === 'COLLECTING')
     return <Navigate to={`/room/${roomCode}`} replace />;
-  const ready = current && 'resultId' in current;
-  return <h1 aria-live="polite">{ready ? 'Result ready' : 'Resolving…'}</h1>;
+  if (!current || !('resultId' in current))
+    return (
+      <h1 role="status">
+        {current?.phase === 'VOTING' ? 'Voting is still in progress' : 'Resolving…'}
+      </h1>
+    );
+
+  const forced = current.trigger === 'HOST_FORCE_FINISH';
+  const methodLabel = {
+    DIRECT_SCORE: 'Top score',
+    ROULETTE: 'Tie roulette',
+    NONE: 'No winner',
+  }[current.method];
+  const noPositive = current.phase === 'NO_POSITIVE';
+  const winner = epic4?.resultPresentation?.winnerPlace;
+  const directWinner = current.method === 'DIRECT_SCORE';
+  if (directWinner && (!winner || winner.placeId !== current.winnerPlaceId))
+    return (
+      <RoomErrorState
+        code="INVALID_RESPONSE"
+        fallbackTitle="Unable to load the winning place"
+        onRetry={() => setRetry((value) => value + 1)}
+      />
+    );
+
+  return (
+    <section
+      className="mx-auto flex w-full max-w-lg flex-col gap-5 py-6"
+      aria-labelledby="result-title"
+    >
+      <header className="space-y-3">
+        <h1 id="result-title" className="text-2xl font-extrabold text-ink sm:text-3xl">
+          {noPositive ? 'No venue received a Like' : directWinner ? 'Winning venue' : 'Tied result'}
+        </h1>
+        <div className="flex flex-wrap gap-2">
+          <span className="rounded-full bg-brand-50 px-3 py-1 text-sm font-semibold text-brand-800">
+            {forced ? 'Host finished early' : 'Everyone voted'}
+          </span>
+          <span className="rounded-full border border-line bg-surface px-3 py-1 text-sm font-semibold text-ink">
+            {methodLabel}
+          </span>
+        </div>
+        <p className="text-sm text-muted">
+          Counted {current.acceptedVoterCount} of {current.includedVoterCount} votes
+        </p>
+        {forced && <p className="text-sm text-muted">Only submitted votes were counted.</p>}
+      </header>
+      {directWinner && winner && (
+        <PlaceCard place={winner} currentIndex={0} totalCards={1} showProgress={false} />
+      )}
+      {current.method === 'ROULETTE' && (
+        <p
+          role="status"
+          className="rounded-2xl border border-line bg-surface p-4 text-sm text-muted"
+        >
+          The tied result will be shown with the roulette.
+        </p>
+      )}
+      {noPositive && role && (
+        <div className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+          <p className="text-sm text-muted">A new round can offer different venues.</p>
+          <button
+            type="button"
+            disabled
+            aria-describedby="rematch-unavailable"
+            className="min-h-12 rounded-xl border border-line px-4 py-2 text-sm font-semibold text-muted"
+          >
+            {role === 'HOST' ? 'Start New Round' : 'Request Rematch'}
+          </button>
+          <p id="rematch-unavailable" className="text-sm text-muted">
+            Rematch is not available yet.
+          </p>
+        </div>
+      )}
+    </section>
+  );
 }

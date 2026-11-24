@@ -1,4 +1,4 @@
-﻿import { create } from 'zustand';
+import { create } from 'zustand';
 
 import type { RoundResultDto } from '../api/result-schemas';
 import type { Epic4ContextState } from '../api/context-schemas';
@@ -7,11 +7,12 @@ interface ResultState {
   scope: object | null;
   result: RoundResultDto | null;
   epic4: Epic4ContextState | null;
+  role: 'HOST' | 'GUEST' | null;
   version: number;
   error: string | null;
 }
 
-const empty = { result: null, epic4: null, version: -1, error: null };
+const empty = { result: null, epic4: null, role: null, version: -1, error: null };
 export const useResultStore = create<ResultState>(() => ({ scope: null, ...empty }));
 
 export function activateResult(scope: object) {
