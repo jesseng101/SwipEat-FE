@@ -1,3 +1,6 @@
+import { useRef } from 'react';
+import { useRoundResult } from '../lib/use-round-result';
+import { RoundEndedView } from '../components/RoundEndedView';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
@@ -8,7 +11,7 @@ import { VotingSubmittedView } from '../components/VotingSubmittedView';
 import { useRoomTransport } from '../lib/room-transport';
 import { VotingHostControls } from '../components/VotingHostControls';
 import { getSession } from '../lib/session';
-import { clearVoteDrafts } from '../lib/vote-draft';
+import { deleteVoteDraft } from '../lib/vote-draft';
 import { watchVoting } from '../lib/voting-realtime';
 import { useVotingStore, type VotingPhase } from '../stores/voting';
 
@@ -42,6 +45,8 @@ function terminationKind(reason: string): VotingErrorKind {
  */
 function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
   const navigate = useNavigate();
+  const observer = useRef<ReturnType<typeof watchVoting> | null>(null);
+  const resultRefresh = useRef<(() => void) | null>(null);
   const transport = useRoomTransport();
   const scopeId = useId();
 
@@ -61,9 +66,10 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
   );
   const ownsScope = state.scope?.roomCode === roomCode && state.scope?.id === scopeId;
   const participantId = session?.participantId;
+  const lastRound = useRef<string | undefined>(undefined);
 
   const clearDraft = useCallback(() => {
-    if (participantId) clearVoteDrafts(participantId);
+    if (participantId && lastRound.current) deleteVoteDraft(participantId, lastRound.current);
   }, [participantId]);
 
   useEffect(() => {
@@ -76,14 +82,30 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
       roomCode,
       session,
       socket: transport?.socketFor(session.participantToken),
+      onRoundEnded: () => {
+        useVotingStore.setState({ phase: 'ROUND_RECONCILING' });
+        resultRefresh.current?.();
+      },
       onWaiting: () => navigate(`/room/${roomCode}`, { replace: true }),
       // Accepted ballots stay accepted when the round advances, but the device draft goes (VE-22).
       onTerminated: (reason) => {
         if (reason === 'ROUND_ADVANCED') clearDraft();
       },
     });
-    return () => connection.stop();
+    observer.current = connection;
+    const unsubscribe = useVotingStore.subscribe((current) => {
+      if (current.scope === connection.scope && current.entry)
+        lastRound.current = current.entry.roundId;
+    });
+    return () => {
+      unsubscribe();
+      observer.current = null;
+      connection.stop();
+    };
   }, [roomCode, session, navigate, transport, scopeId, retryCount, clearDraft]);
+
+  const result = useRoundResult(roomCode ?? '', observer, Boolean(session));
+  resultRefresh.current = result.refresh;
 
   // Terminal states erase the local draft (BR-18, FR-34).
   useEffect(() => {
@@ -121,6 +143,15 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
     );
   }
 
+  if (ownsScope && ['ROUND_RECONCILING', 'ROUND_ENDED'].includes(state.phase))
+    return (
+      <RoundEndedView
+        roomCode={roomCode}
+        ended={state.phase === 'ROUND_ENDED'}
+        onCheck={result.refresh}
+      />
+    );
+
   if (ownsScope && state.phase === 'ERROR' && state.error !== 'ROUND_NOT_READY') {
     const upstream = state.error === 'DECK_INVALID' || state.error === 'DECK_NOT_FOUND';
     return (
@@ -154,9 +185,9 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
       />
       <VotingHostControls
         roomCode={roomCode}
-        participantId={session.participantId}
+        snapshot={result.snapshot}
+        onRefresh={result.refresh}
         token={session.participantToken}
-        followResult
         onTerminal={(code) => {
           if (code === 'ROOM_EXPIRED' || code === 'ROOM_CLOSED') setForceFinishTerminal(code);
           if (state.scope) useVotingStore.getState().terminate(state.scope, code);

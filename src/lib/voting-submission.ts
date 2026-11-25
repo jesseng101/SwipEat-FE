@@ -11,6 +11,7 @@ export function watchVotingSubmission(
   store: VotingStore,
   scope: VotingScope,
   session: StoredSession,
+  onRoundEnded?: () => void,
 ) {
   let stopped = false;
   let busy = false;
@@ -36,7 +37,9 @@ export function watchVotingSubmission(
       entry?.roundId === input.roundId &&
       entry.deckId === input.deckId &&
       entry.deckVersion === input.deckVersion &&
-      !['SUBMITTED', 'TERMINATED'].includes(store.getState().phase)
+      !['SUBMITTED', 'TERMINATED', 'ROUND_RECONCILING', 'ROUND_ENDED'].includes(
+        store.getState().phase,
+      )
     );
   };
   function marker(input: SubmitBallotBody, remove = false) {
@@ -95,7 +98,11 @@ export function watchVotingSubmission(
       identity = id;
       body = undefined;
     }
-    if (['SUBMITTED', 'TERMINATED'].includes(s.phase)) {
+    if (s.phase === 'ROUND_RECONCILING') {
+      controller?.abort();
+      return;
+    }
+    if (['SUBMITTED', 'TERMINATED', 'ROUND_ENDED'].includes(s.phase)) {
       try {
         localStorage.removeItem(key(s.entry.roundId));
       } catch {
@@ -140,6 +147,11 @@ export function watchVotingSubmission(
   function error(input: SubmitBallotBody, err: unknown, isPost: boolean) {
     if (!matches(input)) return;
     const code = err instanceof ApiError ? err.code : 'NETWORK_ERROR';
+    if (code === 'ROUND_NOT_VOTING' && onRoundEnded) {
+      store.setState({ phase: 'ROUND_RECONCILING' });
+      onRoundEnded();
+      return;
+    }
     if (votingErrorState(code) === 'TERMINATED') {
       marker(input, true);
       store.getState().terminate(scope, code);

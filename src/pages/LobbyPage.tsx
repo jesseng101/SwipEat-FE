@@ -1,5 +1,6 @@
+import { useRoundResult } from '../lib/use-round-result';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { startContext } from '../api/context';
 import { getLobby, leaveRoom } from '../api/rooms';
@@ -113,6 +114,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
     recovering: contextRecovering,
     reconnecting: contextReconnecting,
   };
+  const location = useLocation();
   const [session, setSession] = useState<StoredSession | null>(null);
   const contextState =
     ctx.scope?.roomCode === roomCode && ctx.scope.participantId === session?.participantId
@@ -133,6 +135,7 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const [notice, setNotice] = useState<{ message: string }>();
   const leaveRequest = useRef<AbortController | null>(null);
   const startRequest = useRef<AbortController | null>(null);
+  const result = useRoundResult(roomCode, undefined, view.phase === 'ready' && Boolean(session));
   const contextController = useRef<ReturnType<typeof watchContext> | null>(null);
   const copyRequest = useRef(0);
   const finished = useRef(false);
@@ -611,9 +614,9 @@ function Lobby({ roomCode }: { roomCode: string }) {
           {isHost && contextState?.round?.phase === 'VOTING' && (
             <VotingHostControls
               roomCode={roomCode}
-              participantId={session.participantId}
+              snapshot={result.snapshot}
+              onRefresh={result.refresh}
               token={session.participantToken}
-              followResult
               onTerminal={(code) => terminalError(code, session)}
             />
           )}
@@ -621,6 +624,9 @@ function Lobby({ roomCode }: { roomCode: string }) {
             <p role="status" className="rounded-xl border border-line bg-brand-50 p-3 text-sm">
               Reconnecting… Your room membership is kept briefly while we reconnect.
             </p>
+          )}
+          {location.state?.roundCancelled && (
+            <p role="status">The voting round was cancelled. Unfinished votes were discarded.</p>
           )}
           {notice && (
             <p role="status" className="rounded-xl border border-line bg-brand-50 p-3 text-sm">
