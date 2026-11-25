@@ -1,3 +1,4 @@
+import { mockVotingId, mockVotingRoundId } from './voting-store';
 import type { RoundResultDto } from '../api/result-schemas';
 import type { ContextStateDto } from '../api/types';
 import { mockContextStore } from './context-store';
@@ -19,13 +20,32 @@ export function setMockResult(roomCode: string, scenario: Scenario | null, accep
   window.dispatchEvent(new CustomEvent(MOCK_RESULT_EVENT, { detail: code }));
 }
 
+export function mockResultRoundSnapshot(
+  roomCode: string,
+  token: string | null,
+  state: ContextStateDto,
+) {
+  if (!state.round) return null;
+  const { code, lobby } = mockContextStore.access(roomCode, token);
+  return {
+    ...state.round,
+    roundId: mockVotingRoundId(
+      code,
+      lobby.room.createdAt,
+      state.round.roundNo,
+      state.round.startedAt,
+    ),
+    roomStateVersion: 0,
+  };
+}
+
 export function mockResultState(roomCode: string, token: string | null, state: ContextStateDto) {
   const configured = scenarios.get(roomCode.toUpperCase());
   if (!configured?.scenario || !state.round) return null;
   const round = mockContextStore.access(roomCode, token).round;
   if (!round?.deck) return null;
   const { scenario, version: roomStateVersion } = configured;
-  const roundId = `${roomCode.toUpperCase()}:${round.startedAt}`;
+  const roundId = mockResultRoundSnapshot(roomCode, token, state)!.roundId;
   if (configured.roundId && configured.roundId !== roundId) return null;
   configured.roundId = roundId;
   if (scenario === 'voting' || scenario === 'finalizing') {
@@ -56,7 +76,7 @@ export function mockResultState(roomCode: string, token: string | null, state: C
       },
     };
   }
-  const deckId = `${roundId}:deck`;
+  const deckId = mockVotingId(`${roundId}:deck`);
   const forced = scenario === 'forced' || scenario === 'forced-no-positive';
   const noPositive = scenario === 'all-pass' || scenario === 'forced-no-positive';
   const tiedPlaces = scenario === 'tie' ? round.deck.places.slice(0, 2) : [];
