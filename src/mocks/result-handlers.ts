@@ -3,7 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { env } from '../config/env';
 import { mockContextStore } from './context-store';
 import { bearerToken, readBody, respond } from './http';
-import { mockResultState, setMockResult } from './result-store';
+import { mockResultRoundSnapshot, mockResultState, setMockResult } from './result-store';
 import { MockApiError } from './room-store';
 
 export const resultHandlers = [
@@ -37,7 +37,7 @@ export const resultHandlers = [
       const mock = mockResultState(code, token, state);
       return HttpResponse.json(
         mock?.result ?? {
-          roundId: `${code}:${state.round.startedAt}`,
+          roundId: mockResultRoundSnapshot(code, token, state)!.roundId,
           roomStateVersion: 0,
           phase: state.round.phase,
         },

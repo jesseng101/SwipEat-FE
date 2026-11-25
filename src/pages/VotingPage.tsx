@@ -34,6 +34,7 @@ function VotingConnection({ code }: { code: string }) {
   const navigate = useNavigate();
   const transport = useRoomTransport();
   const scopeId = useId();
+  const [session] = useState(() => getSession(code));
   const state = useVotingStore(
     useShallow((s) => ({
       scope: s.scope,
@@ -94,7 +95,7 @@ function VotingConnection({ code }: { code: string }) {
       observer.current = null;
     };
   }, [code, navigate, transport, scopeId]);
-  const result = useRoundResult(code, observer);
+  const result = useRoundResult(code, session, observer);
   useEffect(() => {
     resultRefresh.current = result.refresh;
     return () => {

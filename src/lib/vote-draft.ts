@@ -225,9 +225,9 @@ export function draftToVotingState(draft: LocalVoteDraft): {
 
 /**
  * Terminal/eligibility paths (BR-18, FR-34): remove every saved vote draft of this participant
- * from this browser, whatever the round. Returns how many were removed.
+ * from this browser, optionally restricted to a known room. Returns how many were removed.
  */
-export function clearVoteDrafts(participantId: string): number {
+export function clearVoteDrafts(participantId: string, roomCode?: string): number {
   const storage = getStorage();
   if (!storage) return 0;
   const prefix = `${VOTE_DRAFT_PREFIX}${participantId}:`;
@@ -235,7 +235,17 @@ export function clearVoteDrafts(participantId: string): number {
     const keys: string[] = [];
     for (let i = 0; i < storage.length; i += 1) {
       const key = storage.key(i);
-      if (key !== null && key.startsWith(prefix)) keys.push(key);
+      if (key === null || !key.startsWith(prefix)) continue;
+      if (roomCode !== undefined) {
+        try {
+          const draft = draftSchema.safeParse(JSON.parse(storage.getItem(key) ?? 'null'));
+          if (!draft.success || draft.data.roomCode.toUpperCase() !== roomCode.toUpperCase())
+            continue;
+        } catch {
+          continue;
+        }
+      }
+      keys.push(key);
     }
     for (const key of keys) storage.removeItem(key);
     return keys.length;

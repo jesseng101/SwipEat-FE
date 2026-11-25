@@ -29,6 +29,7 @@ export function watchVotingDraft(store: VotingStore, scope: VotingScope, isCurre
       }
       if (state.phase === 'TERMINATED' || state.phase === 'SUBMITTED' || !isCurrent()) {
         if (lastRound) deleteVoteDraft(scope.participantId, lastRound);
+        else clearVoteDrafts(scope.participantId, scope.roomCode);
         if (state.draftStorageUnavailable) store.setState({ draftStorageUnavailable: false });
         saved = null;
         return;
