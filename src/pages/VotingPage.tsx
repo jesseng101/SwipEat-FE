@@ -153,13 +153,11 @@ function VotingConnection({ code }: { code: string }) {
       ? current
       : null;
   };
-  const hostSession =
-    ownsScope &&
-    state.roster.some(
-      (member) => member.participantId === state.scope?.participantId && member.isHost,
-    )
-      ? getSession(code)
-      : null;
+  const isHost = state.roster.some(
+    (member) => member.participantId === state.scope?.participantId && member.isHost,
+  );
+  const hasSubmitted = state.phase === 'SUBMITTED';
+  const resultSession = isHost || hasSubmitted ? getSession(code) : null;
   return (
     <section className="space-y-5" data-testid="voting-page">
       <p
@@ -355,11 +353,12 @@ function VotingConnection({ code }: { code: string }) {
       )}
       {/* Public-only roster (name, Host, Pending/Submitted) read from the store. */}
       <VoteStatusPanel roster={state.roster} myParticipantId={state.scope?.participantId} />
-      {hostSession && (
+      {resultSession && (
         <VotingHostControls
           roomCode={code}
-          token={hostSession.participantToken}
-          participantId={hostSession.participantId}
+          token={resultSession.participantToken}
+          participantId={resultSession.participantId}
+          followResult={hasSubmitted || isHost}
           onTerminal={(reason) => {
             if (state.scope) useVotingStore.getState().terminate(state.scope, reason);
           }}
