@@ -105,7 +105,12 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
   }, [roomCode, session, navigate, transport, scopeId, retryCount, clearDraft]);
 
   const result = useRoundResult(roomCode ?? '', observer, Boolean(session));
-  resultRefresh.current = result.refresh;
+  useEffect(() => {
+    resultRefresh.current = result.refresh;
+    return () => {
+      resultRefresh.current = null;
+    };
+  }, [result.refresh]);
 
   // Terminal states erase the local draft (BR-18, FR-34).
   useEffect(() => {

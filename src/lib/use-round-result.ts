@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useResultStore } from '../stores/result';
 import { useVotingStore } from '../stores/voting';
@@ -20,7 +20,10 @@ export function useRoundResult(
   const stored = getSession(roomCode);
   const participantId = stored?.participantId;
   const participantToken = stored?.participantToken;
-  const scope = useMemo(() => ({}), [roomCode, participantId, participantToken]);
+  const scope = useMemo(
+    () => ({ roomCode, participantId, participantToken }),
+    [roomCode, participantId, participantToken],
+  );
   const watcher = useRef<ReturnType<typeof watchResult> | null>(null);
   const snapshot = useResultStore();
   useEffect(() => {
@@ -82,6 +85,6 @@ export function useRoundResult(
       useVotingStore.getState().terminate(voting.current.scope, code);
   }, [snapshot, scope, voting]);
   // Exposed to submission and voting observers without creating another subscription.
-  const refresh = () => void watcher.current?.refresh();
+  const refresh = useCallback(() => void watcher.current?.refresh(), []);
   return { snapshot: snapshot.scope === scope ? snapshot : null, refresh };
 }

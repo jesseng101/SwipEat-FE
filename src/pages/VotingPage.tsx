@@ -95,7 +95,12 @@ function VotingConnection({ code }: { code: string }) {
     };
   }, [code, navigate, transport, scopeId]);
   const result = useRoundResult(code, observer);
-  resultRefresh.current = result.refresh;
+  useEffect(() => {
+    resultRefresh.current = result.refresh;
+    return () => {
+      resultRefresh.current = null;
+    };
+  }, [result.refresh]);
   useEffect(() => {
     if (
       ownsScope &&
