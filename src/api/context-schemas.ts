@@ -227,7 +227,10 @@ export const contextStateSchema = z
     if (invalid) ctx.addIssue({ code: 'custom', message: 'Inconsistent round recovery state.' });
   }) satisfies z.ZodType<ContextStateDto>;
 
-export const myCriteriaResponseSchema = z.object({ criteria: myCriteriaDtoSchema.nullable() });
+export const myCriteriaResponseSchema = z.object({
+  criteria: myCriteriaDtoSchema.nullable(),
+  canCopyPreviousCriteria: z.boolean().optional(),
+});
 export const savedCriteriaResponseSchema = z.object({ criteria: myCriteriaDtoSchema });
 export const deckResponseSchema = z.object({ deck: masterDeckSchema });
 // Generate succeeds for a room Host outside the round without disclosing the deck (§6.8).
