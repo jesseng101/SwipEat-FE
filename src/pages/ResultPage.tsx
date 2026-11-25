@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 
+import { TieRoulette } from '../components/TieRoulette';
 import { PlaceCard } from '../components/PlaceCard';
 import { RoomErrorState } from '../components/RoomErrorState';
 import { watchResult } from '../lib/result-realtime';
@@ -18,6 +19,7 @@ function RoomResult({ roomCode }: { roomCode: string }) {
   const transport = useRoomTransport();
   const [pageScope] = useState(() => ({}));
   const [retry, setRetry] = useState(0);
+  const observer = useRef<ReturnType<typeof watchResult> | null>(null);
   const { scope, result, epic4, role, error } = useResultStore();
 
   useEffect(() => {
@@ -29,7 +31,11 @@ function RoomResult({ roomCode }: { roomCode: string }) {
       undefined,
       pageScope,
     );
-    return watcher.stop;
+    observer.current = watcher;
+    return () => {
+      observer.current = null;
+      watcher.stop();
+    };
   }, [roomCode, session, transport, pageScope, retry]);
 
   if (!session) return <Navigate to="/" replace />;
@@ -95,12 +101,15 @@ function RoomResult({ roomCode }: { roomCode: string }) {
         <PlaceCard place={winner} currentIndex={0} totalCards={1} showProgress={false} />
       )}
       {current.method === 'ROULETTE' && (
-        <p
-          role="status"
-          className="rounded-2xl border border-line bg-surface p-4 text-sm text-muted"
-        >
-          The tied result will be shown with the roulette.
-        </p>
+        <TieRoulette
+          roomCode={roomCode}
+          resultId={current.resultId}
+          tiedTopPlaceIds={current.tiedTopPlaceIds}
+          candidates={epic4?.resultPresentation?.tiedPlaces ?? []}
+          winnerPlaceId={current.winnerPlaceId!}
+          onReveal={() => {}}
+          onRecover={() => void observer.current?.refresh()}
+        />
       )}
       {noPositive && role && (
         <div className="space-y-3 rounded-2xl border border-line bg-surface p-4">
