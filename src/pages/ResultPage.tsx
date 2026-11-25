@@ -1,4 +1,5 @@
 import { contextRoute } from '../lib/context-routing';
+import { TieRoulette } from '../components/TieRoulette';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 
@@ -20,6 +21,7 @@ function RoomResult({ roomCode }: { roomCode: string }) {
   const [session] = useState(() => getSession(roomCode));
   const transport = useRoomTransport();
   const [pageScope] = useState(() => ({}));
+  const [revealedResult, setRevealedResult] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [terminal, setTerminal] = useState<string | null>(null);
   const observer = useRef<ReturnType<typeof watchResult> | null>(null);
@@ -113,14 +115,17 @@ function RoomResult({ roomCode }: { roomCode: string }) {
         <PlaceCard place={winner} currentIndex={0} totalCards={1} showProgress={false} />
       )}
       {current.method === 'ROULETTE' && (
-        <p
-          role="status"
-          className="rounded-2xl border border-line bg-surface p-4 text-sm text-muted"
-        >
-          The tied result will be shown with the roulette.
-        </p>
+        <TieRoulette
+          roomCode={roomCode}
+          resultId={current.resultId}
+          tiedTopPlaceIds={current.tiedTopPlaceIds}
+          candidates={epic4?.resultPresentation?.tiedPlaces ?? []}
+          winnerPlaceId={current.winnerPlaceId!}
+          onReveal={() => setRevealedResult(current.resultId)}
+          onRecover={() => void observer.current?.refresh()}
+        />
       )}
-      {current.method !== 'ROULETTE' && role && (
+      {(current.method !== 'ROULETTE' || revealedResult === current.resultId) && role && (
         <RematchControls
           key={current.roundId}
           roomCode={roomCode}
