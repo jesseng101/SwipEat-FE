@@ -1,3 +1,4 @@
+import { getVoting } from '../api/voting';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -45,6 +46,19 @@ async function ready(allergy = false, roomCode = code) {
 }
 
 describe('Epic 4 result recovery', () => {
+  it('uses one round identity across context, voting and result recovery snapshots', async () => {
+    await ready();
+    await generateDeck(code, host, { proceedWithSubmittedOnly: true });
+    const [context, voting, result] = await Promise.all([
+      getContextState(code, host),
+      getVoting(code, host),
+      getRoundResult(code, host),
+    ]);
+    expect(context.round?.roundId).toBe(voting.roundId);
+    expect(result.roundId).toBe(voting.roundId);
+    expect(result.phase).toBe(context.round?.phase);
+  });
+
   it('checks Host authority and ballot minimum, then returns the same committed result on retry', async () => {
     await ready();
     await generateDeck(code, host, { proceedWithSubmittedOnly: true });

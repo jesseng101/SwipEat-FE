@@ -49,7 +49,7 @@ export function reconcileRound(
       navigate(contextRoute(scope.roomCode, context), { replace: true });
       return;
     }
-    if (result.phase === 'VOTING') {
+    if (result.phase === 'VOTING' || result.phase === 'DECK_READY') {
       if (store.getState().phase === 'ROUND_RECONCILING') {
         store.setState({
           phase:

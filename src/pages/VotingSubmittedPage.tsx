@@ -104,7 +104,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
     };
   }, [roomCode, session, navigate, transport, scopeId, retryCount, clearDraft]);
 
-  const result = useRoundResult(roomCode ?? '', observer, Boolean(session));
+  const result = useRoundResult(roomCode ?? '', session, observer, Boolean(session), retryCount);
   useEffect(() => {
     resultRefresh.current = result.refresh;
     return () => {

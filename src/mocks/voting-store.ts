@@ -12,11 +12,19 @@ import { MockApiError } from './room-store';
 const key = 'swipeat:mock:ballots:v1';
 export const MOCK_VOTING_EVENT = 'swipeat:mock:voting-changed';
 /** Synthetic, deterministic IDs only; never used for real ballot hashing/security. */
-function mockId(value: string) {
+export function mockVotingId(value: string) {
   let hash = 2166136261;
   for (const c of value) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0;
   const hex = hash.toString(16).padStart(8, '0');
   return `${hex}-0000-4000-8000-${hex}0000`;
+}
+export function mockVotingRoundId(
+  code: string,
+  createdAt: string,
+  roundNo: number,
+  startedAt: string,
+) {
+  return mockVotingId(`${code.toUpperCase()}:${createdAt}:${roundNo}:${startedAt}`);
 }
 function read() {
   const parsed = z
@@ -47,10 +55,13 @@ function access(code: string, token: string | null) {
     new Set(deck.places.map((p) => p.placeId)).size !== deck.size
   )
     throw new MockApiError('DECK_INVALID', 409);
-  const roundId = mockId(
-    `${context.code}:${context.lobby.room.createdAt}:${context.round.roundNo}:${context.round.startedAt}`,
+  const roundId = mockVotingRoundId(
+    context.code,
+    context.lobby.room.createdAt,
+    context.round.roundNo,
+    context.round.startedAt,
   );
-  const deckId = mockId(`${roundId}:deck`);
+  const deckId = mockVotingId(`${roundId}:deck`);
   const scenario = scenarios.get(context.code) ?? {};
   const places = deck.places.slice(0, scenario.size ?? deck.size).map((p) => ({
     placeId: p.placeId,

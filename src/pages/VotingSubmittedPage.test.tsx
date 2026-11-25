@@ -20,7 +20,7 @@ import * as socketLib from '../lib/socket';
 import * as voteDraftLib from '../lib/vote-draft';
 import { useVotingStore } from '../stores/voting';
 import { stateFixture } from '../test/context-fixtures';
-import { votingEntry } from '../test/voting-fixtures';
+import { acceptedBallot, votingEntry } from '../test/voting-fixtures';
 import { VotingSubmittedPage } from './VotingSubmittedPage';
 
 describe('VotingSubmittedPage (on the shared voting observer and store)', () => {
@@ -116,6 +116,28 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
       const s = await answer();
       return entryFor(code, s);
     });
+    // This route now owns a result observer for every participant, not just the Host.
+    // Keep its REST snapshot in the same participant/round scope as the voting fake.
+    vi.spyOn(resultApi, 'getRoundResult').mockResolvedValue({
+      roundId,
+      roomStateVersion: 0,
+      phase: 'VOTING',
+    });
+    vi.spyOn(contextApi, 'getContextState').mockImplementation(async (code) => {
+      const base = stateFixture();
+      return {
+        ...base,
+        me: { ...base.me, participantId: getSession(code)!.participantId },
+        round: { ...base.round!, roundId, roomStateVersion: 0, phase: 'VOTING' },
+      };
+    });
+    vi.spyOn(votingApi, 'getMyBallot').mockImplementation(async (code) => {
+      const status = await answer();
+      const entry = entryFor(code, status);
+      return entry.myStatus === 'SUBMITTED'
+        ? { roundId: entry.roundId, myStatus: 'SUBMITTED' as const, ballot: acceptedBallot(entry) }
+        : { roundId: entry.roundId, myStatus: 'PENDING' as const, ballot: null };
+    });
     vi.spyOn(roomsApi, 'getLobby').mockImplementation(async (code) => {
       const me = getSession(code)!.participantId;
       return {
@@ -173,7 +195,7 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
       roomStateVersion: 3,
       phase: 'NO_POSITIVE',
       resultId: 'result-1',
-      deckId: 'deck-1',
+      deckId: votingEntry(3).deckId,
       trigger: 'ALL_SUBMITTED',
       method: 'NONE',
       includedVoterCount: 3,
@@ -332,7 +354,7 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
   it.each(['room:closed', 'room:expired'])(
     'handles %s by clearing the draft and showing the terminal view (BR-18, FR-34)',
     async (event) => {
-      const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
+      const clearSpy = vi.spyOn(voteDraftLib, 'deleteVoteDraft');
       renderPage();
       expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
@@ -340,12 +362,12 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
 
       expect(await screen.findByTestId('voting-error-state')).toBeInTheDocument();
       expect(screen.getByText('Voting Session Ended')).toBeInTheDocument();
-      expect(clearSpy).toHaveBeenCalledWith(myParticipantId);
+      expect(clearSpy).toHaveBeenCalledWith(myParticipantId, roundId);
     },
   );
 
   it('handles voting:terminated ELIGIBILITY_LOST with its own view and clears the draft', async () => {
-    const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
+    const clearSpy = vi.spyOn(voteDraftLib, 'deleteVoteDraft');
     renderPage();
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
@@ -353,36 +375,68 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
 
     expect(await screen.findByText('Voting Eligibility Ended')).toBeInTheDocument();
     expect(screen.queryByText('Round in Progress')).not.toBeInTheDocument();
-    expect(clearSpy).toHaveBeenCalledWith(myParticipantId);
+    expect(clearSpy).toHaveBeenCalledWith(myParticipantId, roundId);
   });
 
   it('handles voting:terminated ROUND_CANCELLED: clears the draft and goes to the Lobby without an error', async () => {
-    const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
+    const clearSpy = vi.spyOn(voteDraftLib, 'deleteVoteDraft');
     renderPage();
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
+    vi.mocked(resultApi.getRoundResult).mockResolvedValue({
+      roundId,
+      roomStateVersion: 1,
+      phase: 'CANCELLED',
+    });
+    vi.mocked(contextApi.getContextState).mockResolvedValue({
+      ...stateFixture(),
+      round: null,
+      status: null,
+      deck: null,
+      myCriteria: null,
+    });
     emit('voting:terminated', { roundId, reason: 'ROUND_CANCELLED' });
 
     expect(await screen.findByText('Lobby Page')).toBeInTheDocument();
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
-    expect(clearSpy).toHaveBeenCalledWith(myParticipantId);
+    expect(clearSpy).toHaveBeenCalledWith(myParticipantId, roundId);
   });
 
-  it('handles voting:terminated ROUND_ADVANCED: clears the draft and keeps the accepted Submitted view (VE-22, BR-18)', async () => {
-    const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
+  it('reconciles ROUND_ADVANCED through the own accepted ballot and opens Result without WF-06', async () => {
+    const clearSpy = vi.spyOn(voteDraftLib, 'deleteVoteDraft');
     renderPage();
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
 
+    vi.mocked(resultApi.getRoundResult).mockResolvedValue({
+      roundId,
+      roomStateVersion: 1,
+      phase: 'NO_POSITIVE',
+      resultId: 'resolved-1',
+      deckId: votingEntry(3).deckId,
+      trigger: 'ALL_SUBMITTED',
+      method: 'NONE',
+      includedVoterCount: 1,
+      acceptedVoterCount: 1,
+      winnerPlaceId: null,
+      winnerPlaceSnapshotRef: null,
+      tiedTopPlaceIds: [],
+    });
+    const base = stateFixture();
+    vi.mocked(contextApi.getContextState).mockResolvedValue({
+      ...base,
+      round: { ...base.round!, roundId, roomStateVersion: 1, phase: 'NO_POSITIVE' },
+    });
     emit('voting:terminated', { roundId, reason: 'ROUND_ADVANCED' });
     await settle();
 
-    expect(screen.getByTestId('voting-submitted-view')).toBeInTheDocument();
+    expect(await screen.findByText('Result Page')).toBeInTheDocument();
+    expect(screen.queryByTestId('round-ended')).not.toBeInTheDocument();
     expect(screen.queryByTestId('voting-error-state')).not.toBeInTheDocument();
-    expect(clearSpy).toHaveBeenCalledWith(myParticipantId);
+    expect(clearSpy).toHaveBeenCalledWith(myParticipantId, roundId);
   });
 
   it('ignores voting:terminated for a different round', async () => {
-    const clearSpy = vi.spyOn(voteDraftLib, 'clearVoteDrafts');
+    const clearSpy = vi.spyOn(voteDraftLib, 'deleteVoteDraft');
     renderPage();
     expect(await screen.findByTestId('voting-submitted-view')).toBeInTheDocument();
     // The draft observer clears drafts once Submitted is known, so compare against that baseline.

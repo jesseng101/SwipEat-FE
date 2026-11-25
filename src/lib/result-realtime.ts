@@ -51,7 +51,12 @@ export function watchResult(
     try {
       let result = await getRoundResult(roomCode, token, controller.signal);
       if (controller.signal.aborted) return;
-      if (result.phase !== 'VOTING') onSignal?.();
+      if (
+        ['RESOLVED', 'NO_POSITIVE', 'FINALIZING', 'TIE_ROULETTE', 'CANCELLED'].includes(
+          result.phase,
+        )
+      )
+        onSignal?.();
       let state = await getContextState(roomCode, token, controller.signal);
       const aligned = () =>
         (result.phase === 'CANCELLED' && state.round === null) ||
@@ -61,7 +66,12 @@ export function watchResult(
       if (!aligned()) {
         result = await getRoundResult(roomCode, token, controller.signal);
         if (controller.signal.aborted) return;
-        if (result.phase !== 'VOTING') onSignal?.();
+        if (
+          ['RESOLVED', 'NO_POSITIVE', 'FINALIZING', 'TIE_ROULETTE', 'CANCELLED'].includes(
+            result.phase,
+          )
+        )
+          onSignal?.();
         state = await getContextState(roomCode, token, controller.signal);
       }
       if (
