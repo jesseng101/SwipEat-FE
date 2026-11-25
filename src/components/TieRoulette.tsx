@@ -58,7 +58,9 @@ function Wheel({
   const done = useRef(false);
   const initialized = useRef(false);
   const callback = useRef(onReveal);
-  callback.current = onReveal;
+  useEffect(() => {
+    callback.current = onReveal;
+  }, [onReveal]);
   const reveal = () => {
     if (done.current) return;
     done.current = true;
@@ -96,8 +98,6 @@ function Wheel({
       cancelAnimationFrame(nextFrame);
       media.removeEventListener('change', changed);
     };
-    // Reveal is guarded by the result's own mounted instance.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomCode, resultId]);
   const winner = candidates.find((place) => place.placeId === winnerPlaceId)!;
   const rotation = rouletteRotation(ids.length, ids.indexOf(winnerPlaceId));
