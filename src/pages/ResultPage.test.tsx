@@ -6,7 +6,7 @@ import { contextStateSchema } from '../api/context-schemas';
 import * as contextApi from '../api/context';
 import * as resultApi from '../api/result';
 import type { RoundResultDto } from '../api/result-schemas';
-import type { ParticipantRole } from '../api/types';
+import type { DeckPlaceDto, ParticipantRole } from '../api/types';
 import { RoomTransportContext } from '../lib/room-transport';
 import type { LobbySocket } from '../lib/socket';
 import { saveSession } from '../lib/session';
@@ -36,6 +36,7 @@ function show(
   role: ParticipantRole = 'GUEST',
   card = place,
   exclusionCount?: number,
+  tiedPlaces: DeckPlaceDto[] = [],
 ) {
   const listeners = new Map<string, (payload: unknown) => void>();
   const socket = {
@@ -59,7 +60,7 @@ function show(
     myCriteria: null,
     deck: null,
     epic4: {
-      resultPresentation: { winnerPlace: card, tiedPlaces: [] },
+      resultPresentation: { winnerPlace: card, tiedPlaces },
       hostActions: null,
       rematchRequest: null,
       rematchExcludedPlaceCount: exclusionCount,
@@ -75,7 +76,7 @@ function show(
           status: { ...base.status!, round: initial.round, participants: [] },
         }),
   );
-  render(
+  const rendered = render(
     <MemoryRouter initialEntries={[`/room/${roomCode}/result`]}>
       <RoomTransportContext.Provider value={transport}>
         <Routes>
@@ -86,12 +87,15 @@ function show(
       </RoomTransportContext.Provider>
     </MemoryRouter>,
   );
-  return { listeners, contextRead, resultRead };
+  return { listeners, contextRead, resultRead, unmount: rendered.unmount };
 }
 
 describe('Epic 4 Result page', () => {
   mockNativeDialog();
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
   afterEach(() => vi.restoreAllMocks());
 
   it('shows the exact exclusion count to a Host without access to the previous deck', async () => {
@@ -145,6 +149,29 @@ describe('Epic 4 Result page', () => {
     expect(await screen.findByText('Tie roulette')).toBeVisible();
     expect(screen.queryByText(place.name)).not.toBeInTheDocument();
     expect(screen.queryByTestId('place-card')).not.toBeInTheDocument();
+  });
+
+  it('reveals rematch controls after roulette reveal and when reopening a resolved roulette result', async () => {
+    const secondPlace: DeckPlaceDto = { ...place, placeId: 'place-2', name: 'Second Place' };
+    const rouletteResult: RoundResultDto = {
+      ...direct,
+      method: 'ROULETTE',
+      tiedTopPlaceIds: [place.placeId, secondPlace.placeId],
+    };
+
+    const first = show(rouletteResult, 'HOST', place, 5, [place, secondPlace]);
+    const skipButton = await screen.findByRole('button', { name: 'Skip animation' });
+    expect(screen.queryByRole('button', { name: 'Start New Round' })).not.toBeInTheDocument();
+
+    fireEvent.click(skipButton);
+    expect(await screen.findByRole('heading', { name: place.name })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Start New Round' })).toBeEnabled();
+
+    first.unmount();
+    show(rouletteResult, 'HOST', place, 5, [place, secondPlace]);
+    expect(await screen.findByRole('heading', { name: place.name })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Skip animation' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start New Round' })).toBeEnabled();
   });
 
   it('shows resolving while finalization is pending', async () => {
