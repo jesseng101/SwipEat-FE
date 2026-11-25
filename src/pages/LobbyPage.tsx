@@ -135,7 +135,16 @@ function Lobby({ roomCode }: { roomCode: string }) {
   const [notice, setNotice] = useState<{ message: string }>();
   const leaveRequest = useRef<AbortController | null>(null);
   const startRequest = useRef<AbortController | null>(null);
-  const result = useRoundResult(roomCode, undefined, view.phase === 'ready' && Boolean(session));
+  const result = useRoundResult(
+    roomCode,
+    session,
+    undefined,
+    view.phase === 'ready' &&
+      Boolean(session) &&
+      ['VOTING', 'FINALIZING', 'TIE_ROULETTE', 'RESOLVED', 'NO_POSITIVE'].includes(
+        contextState?.round?.phase ?? '',
+      ),
+  );
   const contextController = useRef<ReturnType<typeof watchContext> | null>(null);
   const copyRequest = useRef(0);
   const finished = useRef(false);

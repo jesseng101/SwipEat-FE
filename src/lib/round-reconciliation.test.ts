@@ -36,6 +36,28 @@ function setup() {
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
 describe('round cutoff reconciliation', () => {
+  it('keeps a verified DECK_READY handoff editable instead of locking the vote route', async () => {
+    const { store, coordinator, result, context, suspend, navigate } = setup();
+    await coordinator.apply(
+      { roundId: result.roundId, roomStateVersion: 4, phase: 'DECK_READY' },
+      context,
+    );
+    expect(store.getState().phase).toBe('SWIPE');
+    expect(suspend).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+  it('restores an interrupted POST as unconfirmed without resending', async () => {
+    const { store, coordinator, result, context, resume } = setup();
+    store.setState({ phase: 'SUBMITTING' });
+    coordinator.lock();
+    await coordinator.apply(
+      { roundId: result.roundId, roomStateVersion: 4, phase: 'VOTING' },
+      context,
+    );
+    expect(store.getState().phase).toBe('UNCONFIRMED');
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
   it.each(['SWIPE', 'REVIEW', 'CONFIRM', 'SUBMITTING', 'UNCONFIRMED'] as const)(
     'locks %s and prevents recovery or late acceptance from unlocking',
     (phase) => {

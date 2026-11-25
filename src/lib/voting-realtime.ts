@@ -73,6 +73,13 @@ export function watchVoting({
   }
   function report(code: string, httpStatus?: number) {
     if (!own()) return;
+    if (code === 'ROUND_NOT_READY') {
+      if (store.getState().phase === 'SUBMITTED') return;
+      if (!store.getState().entry && onWaiting) {
+        onWaiting();
+        return;
+      }
+    }
     if (onRoundEnded && ['ROUND_NOT_VOTING', 'ROUND_NOT_READY'].includes(code)) {
       onRoundEnded();
       return;
