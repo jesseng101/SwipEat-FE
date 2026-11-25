@@ -1,7 +1,8 @@
-﻿import { act, render, screen } from '@testing-library/react';
+﻿import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { contextStateSchema } from '../api/context-schemas';
 import * as contextApi from '../api/context';
 import * as resultApi from '../api/result';
 import type { RoundResultDto } from '../api/result-schemas';
@@ -10,6 +11,7 @@ import { RoomTransportContext } from '../lib/room-transport';
 import type { LobbySocket } from '../lib/socket';
 import { saveSession } from '../lib/session';
 import { deckFixture, stateFixture } from '../test/context-fixtures';
+import { mockNativeDialog } from '../test/native-dialog';
 import { ResultPage } from './ResultPage';
 
 const roomCode = 'FIVE00';
@@ -29,7 +31,12 @@ const direct = {
   tiedTopPlaceIds: [],
 } satisfies RoundResultDto;
 
-function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = place) {
+function show(
+  result: RoundResultDto,
+  role: ParticipantRole = 'GUEST',
+  card = place,
+  exclusionCount?: number,
+) {
   const listeners = new Map<string, (payload: unknown) => void>();
   const socket = {
     connected: true,
@@ -40,7 +47,7 @@ function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = pl
   const base = stateFixture();
   saveSession(roomCode, { participantId: base.me.participantId, participantToken: 'token_123' });
   const resultRead = vi.spyOn(resultApi, 'getRoundResult').mockResolvedValue(result);
-  const contextRead = vi.spyOn(contextApi, 'getContextState').mockResolvedValue({
+  const initial = {
     ...base,
     round: {
       ...base.round!,
@@ -55,9 +62,19 @@ function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = pl
       resultPresentation: { winnerPlace: card, tiedPlaces: [] },
       hostActions: null,
       rematchRequest: null,
+      rematchExcludedPlaceCount: exclusionCount,
       votingProgress: null,
     },
-  });
+  } satisfies Awaited<ReturnType<typeof contextApi.getContextState>>;
+  // Exercise the real response parser for the Host-outside-roster case.
+  const contextRead = vi.spyOn(contextApi, 'getContextState').mockResolvedValue(
+    exclusionCount === undefined
+      ? initial
+      : contextStateSchema.parse({
+          ...initial,
+          status: { ...base.status!, round: initial.round, participants: [] },
+        }),
+  );
   render(
     <MemoryRouter initialEntries={[`/room/${roomCode}/result`]}>
       <RoomTransportContext.Provider value={transport}>
@@ -73,8 +90,17 @@ function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = pl
 }
 
 describe('Epic 4 Result page', () => {
+  mockNativeDialog();
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
+
+  it('shows the exact exclusion count to a Host without access to the previous deck', async () => {
+    show(direct, 'HOST', place, 7);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start New Round' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '7 places from the last round will be excluded.',
+    );
+  });
 
   it('shows the locked snapshot to a waiting member without a deck', async () => {
     show(direct);

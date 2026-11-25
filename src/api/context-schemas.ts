@@ -168,6 +168,7 @@ const epic4ContextSchema = z.object({
     })
     .nullable(),
   rematchRequest: rematchRequestSchema.nullable(),
+  rematchExcludedPlaceCount: z.number().int().positive().nullable().optional(),
 });
 
 export type Epic4ContextState = z.infer<typeof epic4ContextSchema>;
