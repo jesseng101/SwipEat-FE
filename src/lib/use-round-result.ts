@@ -5,24 +5,25 @@ import { useVotingStore } from '../stores/voting';
 import { watchResult } from './result-realtime';
 import { reconcileRound } from './round-reconciliation';
 import { useRoomTransport } from './room-transport';
-import { getSession } from './session';
+import { getSession, type StoredSession } from './session';
 import { contextRoute } from './context-routing';
 import type { watchVoting } from './voting-realtime';
 
 /** Route owns the sole result observer; host controls consume its verified snapshot. */
 export function useRoundResult(
   roomCode: string,
+  credentials: StoredSession | null,
   voting?: React.RefObject<ReturnType<typeof watchVoting> | null>,
   enabled = true,
+  generation = 0,
 ) {
   const navigate = useNavigate();
   const transport = useRoomTransport();
-  const stored = getSession(roomCode);
-  const participantId = stored?.participantId;
-  const participantToken = stored?.participantToken;
+  const participantId = credentials?.participantId;
+  const participantToken = credentials?.participantToken;
   const scope = useMemo(
-    () => ({ roomCode, participantId, participantToken }),
-    [roomCode, participantId, participantToken],
+    () => ({ roomCode, participantId, participantToken, generation }),
+    [roomCode, participantId, participantToken, generation],
   );
   const watcher = useRef<ReturnType<typeof watchResult> | null>(null);
   const snapshot = useResultStore();

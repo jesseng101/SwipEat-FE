@@ -3,7 +3,7 @@ import { delay, http, HttpResponse } from 'msw';
 import { env } from '../config/env';
 import { mockContextOptions } from './context-fixtures';
 import { mockContextStore, type MockGeneration } from './context-store';
-import { mockResultState } from './result-store';
+import { mockResultRoundSnapshot, mockResultState } from './result-store';
 import { bearerToken, readBody, respond } from './http';
 
 const api = (path: string) => `${env.apiUrl}/api/v1${path}`;
@@ -74,11 +74,7 @@ export const contextHandlers = [
       return HttpResponse.json(
         mock?.context ?? {
           ...state,
-          round: state.round && {
-            ...state.round,
-            roundId: `${code}:${state.round.startedAt}`,
-            roomStateVersion: 0,
-          },
+          round: mockResultRoundSnapshot(code, token, state),
         },
       );
     }),
