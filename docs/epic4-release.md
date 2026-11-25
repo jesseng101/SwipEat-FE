@@ -76,8 +76,19 @@ If a blocking flow fails, stop release acceptance, restore compatible applicatio
 | Smoke timestamp and QA blockers               | pending                                                                      |
 | T20 / T27 evidence                            | pending                                                                      |
 
-Available local checks passed: TypeScript syntax parsing of 190 files using the installed TypeScript 5.9 compiler (not semantic typechecking); Prettier for all touched FE source/config/docs; YAML parsing; `git diff --check`; all 209 wheel geometry combinations (2–20 sectors, every winner); and a synthetic artifact-sanitizer regression verifying that credentials and ballot bodies are removed. These checks do not substitute for the required lockfile-based tests.
+Local validation on 2026-11-25 after the CI regression fix uses the actual lockfile dependencies installed with `npm ci` and **Node 24.22.3**:
 
-Local validation limitation: `npm ci` could not install this lockfile in the restricted environment; offline retry failed on missing cached `zustand@5.0.15`. The default runtime is Node 20 rather than the required 24. Do not describe lint/build/Vitest/Playwright as passing until run with the actual lockfile and runtime.
+- `npm run lint`: passed (one non-blocking Fast Refresh warning for the exported roulette geometry helper).
+- `npm run build`: passed, including semantic TypeScript checks (Vite reports its existing bundle-size warning).
+- `npx tsc -p tsconfig.playwright.json`: passed.
+- T18 branch: `npm test -- --maxWorkers=2`: **69 files / 1,198 tests passed**.
+- Integrated FE branch: the same command: **71 files / 1,216 tests passed**.
+- Existing wheel-geometry and artifact-sanitizer checks also passed.
+
+The latest collected GitHub runs before this fix had already passed lint, build and browser typechecking, but failed at Vitest. The fix aligns mock context/result/voting round IDs, preserves the DECK_READY handoff, limits the Lobby observer to relevant result phases, retains the route's session between renders, and scopes draft cleanup. Submitted route tests now provide matching result/context/own-ballot REST snapshots and verify the accepted-ballot and cancellation flows.
+
+These are **local validation results**, not a claim that the newly updated PRs have passed CI. Push the task branches and verify the new GitHub runs. No force push is required.
+
+The latest E2E logs for PRs #60/#61 stop at configuration validation: repository secret `E2E_BE_READ_TOKEN` is missing and repository variable `E2E_BE_REF` is empty. Configure a token with BE Contents read access and a full integrated BE commit SHA, then rerun E2E. No six-flow, zero-retry or staging acceptance is claimed until those runs actually pass.
 
 Suggested message for the responsible teammate to send after acceptance: “Epic 4 staging accepted: FE [URL, full SHA], BE [URL, full SHA], CI [run], six E2E flows and zero-retry run [report], direct/Force Finish/rematch smoke [timestamp/results], open blockers [list].” No team message has been sent.
