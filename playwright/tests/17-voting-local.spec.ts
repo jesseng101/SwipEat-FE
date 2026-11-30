@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 import type { Browser } from '@playwright/test';
 
@@ -376,12 +378,19 @@ test('TC_EP3_07/60/65/59/70: timeout removal, Host transfer, departed voter ball
   await minh.page.reload().catch(() => undefined);
   await expect(minh.page.getByTestId('swipe-deck')).toHaveCount(0, { timeout: 30_000 });
   await minh.page.screenshot({ path: 'artifacts/qa-eligibility-lost.png' });
-  // TC_70: the backend log never contains choices or the Super Like
-  const log = execFileSync('node', [
-    '-e',
-    "const fs=require('fs');const p=process.env.TEMP+'/be-local.log';process.stdout.write(fs.existsSync(p)?fs.readFileSync(p,'utf8'):'');",
-  ]).toString();
-  expect(log).not.toMatch(/superLikePlaceId|"decision"/);
+  // TC_70: the backend log never contains choices or the Super Like.
+  // The log path is explicit (E2E_BE_LOG_PATH). A missing or empty log is reported as skipped,
+  // never as a privacy pass, because an empty string would satisfy the negative assertion.
+  const logPath =
+    process.env.E2E_BE_LOG_PATH ?? `${process.env.TEMP ?? process.env.TMPDIR ?? ''}/be-local.log`;
+  const log = existsSync(logPath) ? readFileSync(logPath, 'utf8') : '';
+  test.info().annotations.push({
+    type: 'TC_70',
+    description: log
+      ? `backend log inspected: ${logPath}`
+      : `SKIPPED: backend log not captured at ${logPath}; set E2E_BE_LOG_PATH`,
+  });
+  if (log) expect(log).not.toMatch(/superLikePlaceId|"decision"/);
 });
 
 test('TC_EP3_29/30: mismatching or foreign local drafts are deleted, never reused', async ({
