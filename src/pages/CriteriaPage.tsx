@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { getContextOptions, saveCriteriaDraft, submitCriteria } from '../api/context';
 import type { ContextOptionsDto, ContextStateDto, CriteriaInput, ErrorDetail } from '../api/types';
+import { CopyPreviousCriteria } from '../components/CopyPreviousCriteria';
 import { CriteriaChoiceGroup } from '../components/CriteriaChoiceGroup';
 import { useContextActions } from '../lib/context-actions';
 import { canEditCriteria, isBlockingContextError } from '../lib/context-routing';
@@ -98,6 +99,9 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
     !['COLLECTING', 'NO_MATCH'].includes(state.round?.phase ?? '') ||
     ctx.error === 'CRITERIA_LOCKED';
   const recoveryFailed = isBlockingContextError(ctx.error);
+  const copySession = getSession(scope.roomCode);
+  const copyToken =
+    copySession?.participantId === scope.participantId ? copySession.participantToken : null;
   const disabled =
     locked ||
     Boolean(pending) ||
@@ -404,6 +408,29 @@ function CriteriaForm({ scope, roundNo }: { scope: ContextScope; roundNo: number
           className="flex min-w-0 flex-col gap-4"
           data-testid="criteria-form"
         >
+          {copyToken && (
+            <CopyPreviousCriteria
+              roomCode={scope.roomCode}
+              token={copyToken}
+              recordKey={`${saved?.status ?? 'none'}:${saved?.version ?? 0}`}
+              disabled={disabled}
+              onCopied={async (criteria) => {
+                const store = useContextStore.getState();
+                if (!store.confirmCriteria(scope, roundNo, criteria, toCriteriaInput(criteria)))
+                  return;
+                // The member chose the copy, so it replaces any unsaved local edit.
+                store.acceptServerCriteria();
+                setServerErrors({});
+                setAttemptedSubmit(false);
+                setSubmittedIntent(null);
+                setNotice({
+                  version: criteria.version,
+                  message: 'Previous criteria loaded as a draft.',
+                });
+                await actions.refresh();
+              }}
+            />
+          )}
           <CriteriaChoiceGroup
             field="radiusKm"
             title="Maximum travel distance"

@@ -20,7 +20,7 @@ import { mockRoomStore } from '../mocks/room-store';
 import { server } from '../mocks/server';
 import { routes } from '../routes';
 import { useContextStore } from '../stores/context';
-import { criteriaInput } from '../test/context-fixtures';
+import { criteriaFixture, criteriaInput } from '../test/context-fixtures';
 import { CriteriaPage } from './CriteriaPage';
 
 vi.mock('../lib/lobby-realtime', () => ({ watchLobby: vi.fn(() => () => {}) }));
@@ -647,5 +647,53 @@ describe('T12 personal criteria form', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Retry Choices' }));
     await screen.findByRole('button', { name: 'Submit Criteria' });
     expect(selected('Maximum travel distance', '3 km')).toBeChecked();
+  });
+});
+
+describe('E4-T27 copy previous criteria opt-in', () => {
+  const copyUrl = `${criteriaUrl}/copy-previous`;
+  const copied = { ...criteriaFixture(), status: 'DRAFT' as const, version: 1 };
+  function offer(canCopy: boolean) {
+    server.use(
+      http.get(criteriaUrl, () =>
+        HttpResponse.json({ criteria: null, canCopyPreviousCriteria: canCopy }),
+      ),
+    );
+  }
+  it('is hidden when the server does not offer the copy', async () => {
+    offer(false);
+    await open();
+    expect(screen.queryByLabelText('Use my previous criteria')).not.toBeInTheDocument();
+  });
+  it('is off by default, copies on opt-in and loads the draft without submitting', async () => {
+    offer(true);
+    const post = vi.fn(() => HttpResponse.json({ criteria: copied }));
+    server.use(http.post(copyUrl, post));
+    await open();
+    const option = await screen.findByLabelText('Use my previous criteria');
+    expect(option).not.toBeChecked();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(option);
+    await screen.findByText(/Previous criteria loaded as a draft/);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(option).toBeChecked();
+    expect(selected('Maximum travel distance', '3 km')).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Submit Criteria' })).toBeEnabled();
+    expect(screen.queryByRole('heading', { name: 'Group completion' })).not.toBeInTheDocument();
+  });
+  it('shows the server reason and blocks the option when there is nothing to copy', async () => {
+    offer(true);
+    server.use(
+      http.post(copyUrl, () =>
+        HttpResponse.json(
+          { error: { code: 'NO_PREVIOUS_CRITERIA', message: 'none' } },
+          { status: 409 },
+        ),
+      ),
+    );
+    await open();
+    fireEvent.click(await screen.findByLabelText('Use my previous criteria'));
+    await screen.findByText('There are no previous submitted criteria to copy.');
+    expect(screen.getByLabelText('Use my previous criteria')).toBeDisabled();
   });
 });
