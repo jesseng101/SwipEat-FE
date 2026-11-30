@@ -151,4 +151,17 @@ describe('Rematch controls', () => {
     expect(start).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Start New Round' })).not.toBeInTheDocument();
   });
+
+  it('traps Tab and Shift+Tab inside the rematch confirmation dialog', () => {
+    setup();
+    fireEvent.click(button('Start New Round'));
+    const dialog = screen.getByRole('dialog');
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    const confirm = within(dialog).getByRole('button', { name: 'Start New Round' });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true });
+    expect(confirm).toHaveFocus();
+    fireEvent.keyDown(confirm, { key: 'Tab' });
+    expect(cancel).toHaveFocus();
+  });
 });

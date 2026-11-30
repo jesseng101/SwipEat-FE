@@ -36,7 +36,7 @@ export function TieRoulette(props: Props) {
       {props.onRecover && (
         <button
           type="button"
-          className="min-h-12 rounded-xl border border-line px-4"
+          className="min-h-12 rounded-xl border border-line px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
           onClick={props.onRecover}
         >
           Check round status
@@ -57,15 +57,26 @@ function Wheel({
   const [spinning, setSpinning] = useState(false);
   const done = useRef(false);
   const initialized = useRef(false);
+  const skipRequested = useRef(false);
+  const winnerNotice = useRef<HTMLParagraphElement>(null);
   const callback = useRef(onReveal);
   useEffect(() => {
     callback.current = onReveal;
   });
+  useEffect(() => {
+    if (!revealed || !skipRequested.current) return;
+    skipRequested.current = false;
+    winnerNotice.current?.focus();
+  }, [revealed]);
   const reveal = () => {
     if (done.current) return;
     done.current = true;
     setRevealed(true);
     callback.current();
+  };
+  const skip = () => {
+    skipRequested.current = true;
+    reveal();
   };
   useEffect(() => {
     const media =
@@ -107,56 +118,63 @@ function Wheel({
   const rotation = rouletteRotation(ids.length, ids.indexOf(winnerPlaceId));
   const ordered = ids.map((id) => candidates.find((place) => place.placeId === id)!);
   return (
-    <section aria-label="Tie roulette" className="space-y-4">
+    <section aria-label="Tie roulette" className="min-w-0 space-y-4">
       {!revealed && (
         <>
-          <div className="relative mx-auto w-full max-w-80" aria-hidden="true">
-            <span className="absolute -top-3 left-1/2 z-10 -translate-x-1/2 text-2xl">▼</span>
-            <svg
-              viewBox="0 0 200 200"
-              className="w-full"
-              style={{
-                transform: `rotate(${spinning ? rotation : 0}deg)`,
-                transition: 'transform 3s cubic-bezier(.12,.7,.12,1)',
-              }}
-              onTransitionEnd={(event) => {
-                if (event.propertyName === 'transform') reveal();
-              }}
-            >
-              {ordered.map((place, index) => {
-                const a = (index * 2 * Math.PI) / ids.length;
-                const b = ((index + 1) * 2 * Math.PI) / ids.length;
-                const mid = (a + b) / 2;
-                return (
-                  <g key={place.placeId}>
-                    <path
-                      d={`M100 100 L${100 + 98 * Math.sin(a)} ${100 - 98 * Math.cos(a)} A98 98 0 0 1 ${100 + 98 * Math.sin(b)} ${100 - 98 * Math.cos(b)} Z`}
-                      fill={index % 2 ? '#fbd18a' : '#dc8055'}
-                      stroke="#fff"
-                    />
-                    <text
-                      x={100 + 70 * Math.sin(mid)}
-                      y={104 - 70 * Math.cos(mid)}
-                      textAnchor="middle"
-                      fontSize="10"
-                      fill="#241b16"
-                    >
-                      {index + 1}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
+          <div
+            className="pointer-events-none relative mx-auto w-full max-w-80 pt-3"
+            aria-hidden="true"
+          >
+            <span className="absolute top-0 left-1/2 z-10 -translate-x-1/2 text-2xl leading-none">
+              ▼
+            </span>
+            <div className="overflow-hidden rounded-full">
+              <svg
+                viewBox="0 0 200 200"
+                className="w-full"
+                style={{
+                  transform: `rotate(${spinning ? rotation : 0}deg)`,
+                  transition: 'transform 3s cubic-bezier(.12,.7,.12,1)',
+                }}
+                onTransitionEnd={(event) => {
+                  if (event.propertyName === 'transform') reveal();
+                }}
+              >
+                {ordered.map((place, index) => {
+                  const a = (index * 2 * Math.PI) / ids.length;
+                  const b = ((index + 1) * 2 * Math.PI) / ids.length;
+                  const mid = (a + b) / 2;
+                  return (
+                    <g key={place.placeId}>
+                      <path
+                        d={`M100 100 L${100 + 98 * Math.sin(a)} ${100 - 98 * Math.cos(a)} A98 98 0 0 1 ${100 + 98 * Math.sin(b)} ${100 - 98 * Math.cos(b)} Z`}
+                        fill={index % 2 ? '#fbd18a' : '#dc8055'}
+                        stroke="#fff"
+                      />
+                      <text
+                        x={100 + 70 * Math.sin(mid)}
+                        y={104 - 70 * Math.cos(mid)}
+                        textAnchor="middle"
+                        fontSize="10"
+                        fill="#241b16"
+                      >
+                        {index + 1}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
           </div>
           <p role="status">Revealing the group’s tied result…</p>
           <button
             type="button"
-            className="min-h-12 rounded-xl border border-line px-4 font-bold"
-            onClick={reveal}
+            className="min-h-12 rounded-xl border border-line px-4 font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
+            onClick={skip}
           >
             Skip animation
           </button>
-          <ol className="list-inside list-decimal break-words text-sm">
+          <ol className="list-inside list-decimal wrap-anywhere text-sm">
             {ordered.map((place) => (
               <li key={place.placeId}>{place.name}</li>
             ))}
@@ -165,7 +183,13 @@ function Wheel({
       )}
       {revealed && (
         <>
-          <p role="status" aria-live="polite">
+          <p
+            ref={winnerNotice}
+            tabIndex={-1}
+            role="status"
+            aria-live="polite"
+            className="wrap-anywhere focus:outline-none"
+          >
             Winning venue: {winner.name}
           </p>
           <PlaceCard place={winner} currentIndex={0} totalCards={1} showProgress={false} />

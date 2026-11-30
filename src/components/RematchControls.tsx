@@ -7,6 +7,7 @@ import { declineRematch, requestRematch, startRematch } from '../api/result';
 import type { Epic4ContextState } from '../api/context-schemas';
 import type { ParticipantRole } from '../api/types';
 import { contextRoute } from '../lib/context-routing';
+import { trapDialogTab } from '../lib/dialog-focus';
 import { getErrorMessage } from '../lib/errors';
 
 type RematchRequest = Epic4ContextState['rematchRequest'];
@@ -26,7 +27,7 @@ interface Props {
 }
 
 const button =
-  'min-h-12 rounded-xl border border-line px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-brand-800 disabled:opacity-60';
+  'min-h-12 rounded-xl border border-line px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:opacity-60';
 
 export function RematchControls({
   roomCode,
@@ -213,7 +214,9 @@ export function RematchControls({
           aria-labelledby={title}
           aria-describedby={`${title}-summary`}
           aria-busy={busy}
+          tabIndex={-1}
           className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md max-h-[calc(100dvh-2rem)] space-y-4 overflow-y-auto rounded-2xl border border-line bg-surface p-5 text-ink shadow-xl backdrop:bg-black/40"
+          onKeyDown={trapDialogTab}
           onCancel={(event) => {
             event.preventDefault();
             if (!busy) setConfirmation(null);

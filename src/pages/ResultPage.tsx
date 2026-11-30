@@ -77,7 +77,7 @@ function RoomResult({ roomCode }: { roomCode: string }) {
     );
   if (!current || !('resultId' in current))
     return (
-      <h1 role="status">
+      <h1 role="status" className="mx-auto w-full max-w-lg py-6 text-xl font-extrabold text-ink">
         {current?.phase === 'VOTING' ? 'Voting is still in progress' : 'Resolving…'}
       </h1>
     );
@@ -102,9 +102,12 @@ function RoomResult({ roomCode }: { roomCode: string }) {
 
   return (
     <section
-      className="mx-auto flex w-full max-w-lg flex-col gap-5 py-6"
+      className="mx-auto flex w-full min-w-0 max-w-lg flex-col gap-5 py-6"
       aria-labelledby="result-title"
     >
+      <p role="status" className="sr-only">
+        Result ready
+      </p>
       <header className="space-y-3">
         <h1
           id="result-title"

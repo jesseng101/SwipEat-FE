@@ -4,6 +4,7 @@ import { ApiError } from '../api/client';
 import { getContextState } from '../api/context';
 import { forceFinishVoting, getRoundResult } from '../api/result';
 import type { Epic4ContextState } from '../api/context-schemas';
+import { trapDialogTab } from '../lib/dialog-focus';
 import { getErrorMessage } from '../lib/errors';
 
 type Progress = NonNullable<Epic4ContextState['votingProgress']>;
@@ -22,9 +23,9 @@ interface Props {
 }
 
 const secondary =
-  'min-h-12 rounded-xl border border-line px-4 py-2 font-semibold focus-visible:outline-2 focus-visible:outline-brand-800 disabled:opacity-60';
+  'min-h-12 rounded-xl border border-line px-4 py-2 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:opacity-60';
 const primary =
-  'min-h-12 rounded-xl bg-brand-500 px-4 py-2 font-bold text-on-brand focus-visible:outline-2 focus-visible:outline-brand-800 disabled:opacity-60';
+  'min-h-12 rounded-xl bg-brand-500 px-4 py-2 font-bold text-on-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800 disabled:opacity-60';
 
 export function ForceFinishControls({
   roomCode,
@@ -215,21 +216,7 @@ export function ForceFinishControls({
             event.preventDefault();
             if (!working) close();
           }}
-          onKeyDown={(event) => {
-            if (event.key !== 'Tab') return;
-            const buttons = [...event.currentTarget.querySelectorAll('button:not(:disabled)')];
-            const edge = event.shiftKey ? buttons[0] : buttons.at(-1);
-            const target = event.shiftKey ? buttons.at(-1) : buttons[0];
-            if (
-              !edge ||
-              document.activeElement === edge ||
-              document.activeElement === event.currentTarget
-            ) {
-              event.preventDefault();
-              if (target instanceof HTMLElement) target.focus();
-              else event.currentTarget.focus();
-            }
-          }}
+          onKeyDown={trapDialogTab}
           tabIndex={-1}
         >
           <div className="space-y-4">

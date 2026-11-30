@@ -52,9 +52,18 @@ describe('persisted tie roulette', () => {
     render(<TieRoulette {...input} />);
     expect(screen.queryByRole('heading', { name: 'Candidate 1' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Winning venue:/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Skip animation' }));
+    const wheelContainer = document.querySelector('section[aria-label="Tie roulette"] > div');
+    expect(wheelContainer).toHaveClass('pointer-events-none');
+    expect(screen.getByRole('list')).toHaveClass('wrap-anywhere');
+    const skipButton = screen.getByRole('button', { name: 'Skip animation' });
+    expect(skipButton).toHaveClass('focus-visible:outline-2');
+    skipButton.focus();
+    fireEvent.click(skipButton);
     act(() => vi.advanceTimersByTime(4000));
-    expect(screen.getByText('Winning venue: Candidate 1')).toBeVisible();
+    const announcement = screen.getByText('Winning venue: Candidate 1');
+    expect(announcement).toBeVisible();
+    expect(announcement).toHaveClass('wrap-anywhere');
+    expect(announcement).toHaveFocus();
     expect(input.onReveal).toHaveBeenCalledTimes(1);
   });
   it('does not replay on remount', () => {
