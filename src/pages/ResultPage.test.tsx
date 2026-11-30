@@ -106,6 +106,24 @@ describe('Epic 4 Result page', () => {
     );
   });
 
+  it('moves focus to the result heading once the outcome is committed (NFR-07)', async () => {
+    show(direct);
+    const heading = await screen.findByRole('heading', { name: 'Winning venue' });
+    expect(heading).toHaveFocus();
+  });
+
+  it('describes the rematch dialog, closes it with Escape and returns focus to its trigger', async () => {
+    show(direct, 'HOST', place, 7);
+    const trigger = await screen.findByRole('button', { name: 'Start New Round' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAccessibleDescription('The room and its current members stay the same.');
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
   it('shows the locked snapshot to a waiting member without a deck', async () => {
     show(direct);
     expect(await screen.findByRole('heading', { name: place.name })).toBeVisible();
