@@ -1452,3 +1452,12 @@ The fixture triggers a refetch on the Result route. These fixtures are in-memory
 and reset on a full reload. The Result route currently shows the foundation
 placeholder. T16 supplies the presentation and T18 supplies the pending-voter
 end-of-round flow.
+
+### Force Finish (T15) with MSW
+
+After generating a deck for a room of at least three people, use the mock
+fixture above with `setMockResult('FIVE00', 'voting', 2)` in the Host tab.
+Open voting status as the Host. Force Finish should show the counted and pending
+counts in the confirmation. Cancel should keep the round open. Confirm should
+open the Result route. Use `'voting', 1` to check the insufficient votes state.
+Abandon Voting has a separate control and confirmation in T28.

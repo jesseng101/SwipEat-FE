@@ -15,6 +15,7 @@ import { useRoomTransport } from '../lib/room-transport';
 import { clearSession, getSession, type StoredSession } from '../lib/session';
 import { roomCodeSchema } from '../lib/validation';
 import { useContextStore } from '../stores/context';
+import { VotingHostControls } from '../components/VotingHostControls';
 import { useLobbyStore } from '../stores/lobby';
 
 const invalidSessions = ['INVALID_SESSION', 'NOT_A_PARTICIPANT'];
@@ -607,6 +608,15 @@ function Lobby({ roomCode }: { roomCode: string }) {
         </p>
       ) : (
         <>
+          {isHost && contextState?.round?.phase === 'VOTING' && (
+            <VotingHostControls
+              roomCode={roomCode}
+              participantId={session.participantId}
+              token={session.participantToken}
+              followResult
+              onTerminal={(code) => terminalError(code, session)}
+            />
+          )}
           {reconnecting && !ctx.reconnecting && (
             <p role="status" className="rounded-xl border border-line bg-brand-50 p-3 text-sm">
               Reconnecting… Your room membership is kept briefly while we reconnect.
