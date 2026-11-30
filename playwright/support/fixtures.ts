@@ -6,12 +6,15 @@ import { Room, type RoomOptions } from './room';
 export const test = base.extend<{ openRoom: (options: RoomOptions) => Promise<Room> }>({
   openRoom: async ({ browser }, use) => {
     const rooms: Room[] = [];
-    await use(async (options) => {
-      const room = await Room.open(browser, options);
-      rooms.push(room);
-      return room;
-    });
-    for (const room of rooms) await room.closeAll().catch(() => undefined);
+    try {
+      await use(async (options) => {
+        const room = await Room.open(browser, options);
+        rooms.push(room);
+        return room;
+      });
+    } finally {
+      for (const room of rooms) await room.closeAll().catch(() => undefined);
+    }
   },
 });
 

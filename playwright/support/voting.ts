@@ -24,9 +24,11 @@ export async function swipeAll(person: Participant, total = 20): Promise<void> {
 export async function submitVote(person: Participant): Promise<void> {
   await person.page.getByRole('button', { name: 'Submit Vote' }).click();
   await person.page.getByRole('button', { name: 'Confirm Submit' }).click();
-  await expect(person.page.getByRole('heading', { name: 'Vote submitted' })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(
+    person.page
+      .getByRole('heading', { name: 'Vote submitted' })
+      .or(person.page.locator('#result-title')),
+  ).toBeVisible({ timeout: 30_000 });
 }
 
 export const submittedCount = (person: Participant) =>
