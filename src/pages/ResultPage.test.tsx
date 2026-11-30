@@ -1,15 +1,17 @@
-﻿import { act, render, screen } from '@testing-library/react';
+﻿import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { contextStateSchema } from '../api/context-schemas';
 import * as contextApi from '../api/context';
 import * as resultApi from '../api/result';
 import type { RoundResultDto } from '../api/result-schemas';
-import type { ParticipantRole } from '../api/types';
+import type { DeckPlaceDto, ParticipantRole } from '../api/types';
 import { RoomTransportContext } from '../lib/room-transport';
 import type { LobbySocket } from '../lib/socket';
 import { saveSession } from '../lib/session';
 import { deckFixture, stateFixture } from '../test/context-fixtures';
+import { mockNativeDialog } from '../test/native-dialog';
 import { ResultPage } from './ResultPage';
 
 const roomCode = 'FIVE00';
@@ -29,7 +31,13 @@ const direct = {
   tiedTopPlaceIds: [],
 } satisfies RoundResultDto;
 
-function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = place) {
+function show(
+  result: RoundResultDto,
+  role: ParticipantRole = 'GUEST',
+  card = place,
+  exclusionCount?: number,
+  tiedPlaces: DeckPlaceDto[] = [],
+) {
   const listeners = new Map<string, (payload: unknown) => void>();
   const socket = {
     connected: true,
@@ -40,7 +48,7 @@ function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = pl
   const base = stateFixture();
   saveSession(roomCode, { participantId: base.me.participantId, participantToken: 'token_123' });
   const resultRead = vi.spyOn(resultApi, 'getRoundResult').mockResolvedValue(result);
-  const contextRead = vi.spyOn(contextApi, 'getContextState').mockResolvedValue({
+  const initial = {
     ...base,
     round: {
       ...base.round!,
@@ -52,13 +60,23 @@ function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = pl
     myCriteria: null,
     deck: null,
     epic4: {
-      resultPresentation: { winnerPlace: card, tiedPlaces: [] },
+      resultPresentation: { winnerPlace: card, tiedPlaces },
       hostActions: null,
       rematchRequest: null,
+      rematchExcludedPlaceCount: exclusionCount,
       votingProgress: null,
     },
-  });
-  render(
+  } satisfies Awaited<ReturnType<typeof contextApi.getContextState>>;
+  // Exercise the real response parser for the Host-outside-roster case.
+  const contextRead = vi.spyOn(contextApi, 'getContextState').mockResolvedValue(
+    exclusionCount === undefined
+      ? initial
+      : contextStateSchema.parse({
+          ...initial,
+          status: { ...base.status!, round: initial.round, participants: [] },
+        }),
+  );
+  const rendered = render(
     <MemoryRouter initialEntries={[`/room/${roomCode}/result`]}>
       <RoomTransportContext.Provider value={transport}>
         <Routes>
@@ -69,12 +87,24 @@ function show(result: RoundResultDto, role: ParticipantRole = 'GUEST', card = pl
       </RoomTransportContext.Provider>
     </MemoryRouter>,
   );
-  return { listeners, contextRead, resultRead };
+  return { listeners, contextRead, resultRead, unmount: rendered.unmount };
 }
 
 describe('Epic 4 Result page', () => {
-  beforeEach(() => localStorage.clear());
+  mockNativeDialog();
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
   afterEach(() => vi.restoreAllMocks());
+
+  it('shows the exact exclusion count to a Host without access to the previous deck', async () => {
+    show(direct, 'HOST', place, 7);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start New Round' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '7 places from the last round will be excluded.',
+    );
+  });
 
   it('shows the locked snapshot to a waiting member without a deck', async () => {
     show(direct);
@@ -119,6 +149,29 @@ describe('Epic 4 Result page', () => {
     expect(await screen.findByText('Tie roulette')).toBeVisible();
     expect(screen.queryByText(place.name)).not.toBeInTheDocument();
     expect(screen.queryByTestId('place-card')).not.toBeInTheDocument();
+  });
+
+  it('reveals rematch controls after roulette reveal and when reopening a resolved roulette result', async () => {
+    const secondPlace: DeckPlaceDto = { ...place, placeId: 'place-2', name: 'Second Place' };
+    const rouletteResult: RoundResultDto = {
+      ...direct,
+      method: 'ROULETTE',
+      tiedTopPlaceIds: [place.placeId, secondPlace.placeId],
+    };
+
+    const first = show(rouletteResult, 'HOST', place, 5, [place, secondPlace]);
+    const skipButton = await screen.findByRole('button', { name: 'Skip animation' });
+    expect(screen.queryByRole('button', { name: 'Start New Round' })).not.toBeInTheDocument();
+
+    fireEvent.click(skipButton);
+    expect(await screen.findByRole('heading', { name: place.name })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Start New Round' })).toBeEnabled();
+
+    first.unmount();
+    show(rouletteResult, 'HOST', place, 5, [place, secondPlace]);
+    expect(await screen.findByRole('heading', { name: place.name })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Skip animation' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start New Round' })).toBeEnabled();
   });
 
   it('shows resolving while finalization is pending', async () => {

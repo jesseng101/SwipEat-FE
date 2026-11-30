@@ -40,12 +40,12 @@ export default defineConfig({
   projects: [
     {
       name: 'epic2',
-      testIgnore: /1[45]-voting.*.spec.ts/,
+      testIgnore: /1[4567]-voting.*.spec.ts/,
       use: { ...devices['Desktop Chrome'], channel: process.env.CI ? undefined : 'chrome' },
     },
     {
       name: 'epic3',
-      testMatch: /1[45]-voting.*.spec.ts/,
+      testMatch: /1[4567]-voting.*.spec.ts/,
       use: { ...devices['Desktop Chrome'], channel: process.env.CI ? undefined : 'chrome' },
     },
   ],
