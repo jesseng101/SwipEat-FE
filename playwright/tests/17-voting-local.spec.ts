@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { existsSync, readFileSync } from 'node:fs';
 
 import type { Browser } from '@playwright/test';
 
