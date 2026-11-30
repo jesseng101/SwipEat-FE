@@ -225,7 +225,7 @@ export function RematchControls({
           <p>
             {deckSize === null
               ? 'All places from the last round will be excluded.'
-              : `${deckSize} places from the last round will be excluded.`}
+              : `${deckSize} ${deckSize === 1 ? 'place' : 'places'} from the last round will be excluded.`}
           </p>
           <p>
             Each member can choose whether to reuse their own previous criteria. Everyone must
