@@ -14,14 +14,22 @@ export function watchVotingDraft(store: VotingStore, scope: VotingScope, isCurre
   let identity: string | null = null;
   let saved: string | null = null;
   let processing = false;
+  let lastRound: string | undefined;
   const sync = () => {
     if (processing) return;
     processing = true;
     try {
       let state = store.getState();
       if (state.scope !== scope) return;
+      if (state.entry) lastRound = state.entry.roundId;
+      if (state.phase === 'ROUND_RECONCILING') return;
+      if (state.phase === 'ROUND_ENDED') {
+        if (state.entry) deleteVoteDraft(scope.participantId, state.entry.roundId);
+        return;
+      }
       if (state.phase === 'TERMINATED' || state.phase === 'SUBMITTED' || !isCurrent()) {
-        clearVoteDrafts(scope.participantId);
+        if (lastRound) deleteVoteDraft(scope.participantId, lastRound);
+        else clearVoteDrafts(scope.participantId, scope.roomCode);
         if (state.draftStorageUnavailable) store.setState({ draftStorageUnavailable: false });
         saved = null;
         return;

@@ -113,6 +113,16 @@ describe('T09 draft integration with the T10 module', () => {
     store.getState().terminate(scope, 'ROOM_CLOSED');
     expect(localStorage.getItem(key())).toBeNull();
   });
+  it('preserves another room draft when the current room ends before entry recovery', () => {
+    saveVoteDraft(previousDraft());
+    const other = { ...previousDraft(), roundId: 'other-round', roomCode: 'OTHER0' };
+    saveVoteDraft(other);
+    store.getState().activate(scope);
+    stops.push(watchVotingDraft(store, scope, () => true));
+    store.getState().terminate(scope, 'ROOM_CLOSED');
+    expect(localStorage.getItem(key())).toBeNull();
+    expect(localStorage.getItem(voteDraftKey(scope.participantId, other.roundId))).not.toBeNull();
+  });
   it('clears accepted drafts and ignores later pending recovery', () => {
     open();
     store.getState().choose('place-1', 'LIKE');

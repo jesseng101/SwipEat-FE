@@ -12,6 +12,8 @@ import type {
 } from '../api/types';
 
 export type VotingPhase =
+  | 'ROUND_RECONCILING'
+  | 'ROUND_ENDED'
   | 'LOADING'
   | 'SWIPE'
   | 'REVIEW'
@@ -99,7 +101,7 @@ export function createVotingStore() {
       const current = get();
       if (
         current.scope !== scope ||
-        current.phase === 'TERMINATED' ||
+        ['TERMINATED', 'ROUND_RECONCILING', 'ROUND_ENDED'].includes(current.phase) ||
         incoming.me.participantId !== scope.participantId ||
         (snapshot && snapshot.roundId !== incoming.roundId)
       )
@@ -177,7 +179,7 @@ export function createVotingStore() {
       const current = get();
       if (
         current.scope !== scope ||
-        current.phase === 'TERMINATED' ||
+        ['TERMINATED', 'ROUND_RECONCILING', 'ROUND_ENDED'].includes(current.phase) ||
         snapshot.roundId !== current.entry?.roundId ||
         (current.updatedAt !== null &&
           Date.parse(snapshot.updatedAt) < Date.parse(current.updatedAt))
@@ -192,7 +194,7 @@ export function createVotingStore() {
       const current = get();
       if (
         current.scope !== scope ||
-        current.phase === 'TERMINATED' ||
+        ['TERMINATED', 'ROUND_RECONCILING', 'ROUND_ENDED'].includes(current.phase) ||
         !current.entry ||
         (ballot &&
           (ballot.roundId !== current.entry.roundId ||
@@ -237,7 +239,11 @@ export function createVotingStore() {
         });
     },
     fail: (scope, error, httpStatus) => {
-      if (get().scope !== scope || ['TERMINATED', 'SUBMITTED'].includes(get().phase)) return;
+      if (
+        get().scope !== scope ||
+        ['TERMINATED', 'SUBMITTED', 'ROUND_RECONCILING', 'ROUND_ENDED'].includes(get().phase)
+      )
+        return;
       if (votingErrorState(error) === 'TERMINATED') {
         get().terminate(scope, error);
         return;
@@ -371,7 +377,7 @@ export function createVotingStore() {
     },
     setReadOnly: (value) => {
       const s = get();
-      if (['SUBMITTED', 'TERMINATED'].includes(s.phase)) return;
+      if (['SUBMITTED', 'TERMINATED', 'ROUND_RECONCILING', 'ROUND_ENDED'].includes(s.phase)) return;
       // A blocking ERROR must not be unlocked (or hidden) by an ownership change, and an in-flight
       // or unconfirmed POST must not change phase. The flag is kept: if the request fails,
       // submitFailed() returns to READ_ONLY instead of an editable REVIEW (two tabs editing),

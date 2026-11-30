@@ -18,6 +18,7 @@ interface Options {
   useMock?: boolean;
   socket?: LobbySocket;
   onWaiting?: () => void;
+  onRoundEnded?: () => void;
   /** Called for every voting:terminated of the current round, after the store was updated. */
   onTerminated?: (reason: string) => void;
   onSessionEnded?: () => void;
@@ -31,6 +32,7 @@ export function watchVoting({
   useMock = env.useMock,
   socket,
   onWaiting,
+  onRoundEnded,
   onTerminated,
   onSessionEnded,
 }: Options) {
@@ -71,6 +73,17 @@ export function watchVoting({
   }
   function report(code: string, httpStatus?: number) {
     if (!own()) return;
+    if (code === 'ROUND_NOT_READY') {
+      if (store.getState().phase === 'SUBMITTED') return;
+      if (!store.getState().entry && onWaiting) {
+        onWaiting();
+        return;
+      }
+    }
+    if (onRoundEnded && ['ROUND_NOT_VOTING', 'ROUND_NOT_READY'].includes(code)) {
+      onRoundEnded();
+      return;
+    }
     if (shouldDeleteDraftAfterFailure(httpStatus)) clearVoteDrafts(scope.participantId);
     if (votingErrorState(code) === 'TERMINATED') {
       store.getState().terminate(scope, code);
@@ -81,7 +94,11 @@ export function watchVoting({
     } else store.getState().fail(scope, code, httpStatus);
   }
   async function refresh() {
-    if (!valid() || store.getState().phase === 'TERMINATED') return;
+    if (
+      !valid() ||
+      ['TERMINATED', 'ROUND_RECONCILING', 'ROUND_ENDED'].includes(store.getState().phase)
+    )
+      return;
     controller?.abort();
     const request = new AbortController();
     controller = request;
@@ -153,6 +170,12 @@ export function watchVoting({
     }
     if (parsed.data.roundId === store.getState().entry?.roundId) {
       const { reason } = parsed.data;
+      if (onRoundEnded && ['ROUND_ADVANCED', 'ROUND_CANCELLED'].includes(reason)) {
+        controller?.abort();
+        revision++;
+        onRoundEnded();
+        return;
+      }
       // The round moved on to Epic 4: an accepted ballot stays accepted (BR-18), so a
       // Submitted voter keeps the Submitted/Waiting view instead of a terminal screen.
       const keepSubmitted = reason === 'ROUND_ADVANCED' && store.getState().phase === 'SUBMITTED';
@@ -258,6 +281,10 @@ export function watchVoting({
   void refresh();
   return {
     refresh,
+    suspend() {
+      revision++;
+      controller?.abort();
+    },
     scope,
     stop() {
       if (stopped) return;

@@ -28,7 +28,18 @@ function restoreLatestDraft() {
   const { entry, phase } = useVotingStore.getState();
   // An uncertain send owns an already confirmed ballot. A takeover may change
   // editing ownership, but must not replace that ballot while its result is unknown.
-  if (!entry || ['SUBMITTING', 'UNCONFIRMED', 'SUBMITTED', 'TERMINATED'].includes(phase)) return;
+  if (
+    !entry ||
+    [
+      'SUBMITTING',
+      'UNCONFIRMED',
+      'SUBMITTED',
+      'TERMINATED',
+      'ROUND_RECONCILING',
+      'ROUND_ENDED',
+    ].includes(phase)
+  )
+    return;
   const result = loadVoteDraft(entry);
   if (result.status === 'UNAVAILABLE') return;
   if (result.status === 'RESTORED') {
@@ -53,7 +64,7 @@ export function useVoteLease(enabled = true): VoteLeaseView {
   const participantId = useVotingStore((s) => s.scope?.participantId);
   const roundId = useVotingStore((s) => s.entry?.roundId);
   const phase = useVotingStore((s) => s.phase);
-  const terminated = phase === 'TERMINATED';
+  const terminated = ['TERMINATED', 'ROUND_RECONCILING', 'ROUND_ENDED'].includes(phase);
   const submitted = phase === 'SUBMITTED';
   const leaseRef = useRef<VoteLease | null>(null);
   const [view, setView] = useState<LeaseState>({

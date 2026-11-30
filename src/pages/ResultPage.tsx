@@ -1,5 +1,6 @@
+import { contextRoute } from '../lib/context-routing';
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 
 import { TieRoulette } from '../components/TieRoulette';
 import { PlaceCard } from '../components/PlaceCard';
@@ -16,6 +17,7 @@ export function ResultPage() {
 }
 
 function RoomResult({ roomCode }: { roomCode: string }) {
+  const navigate = useNavigate();
   const [session] = useState(() => getSession(roomCode));
   const transport = useRoomTransport();
   const [pageScope] = useState(() => ({}));
@@ -31,7 +33,10 @@ function RoomResult({ roomCode }: { roomCode: string }) {
       roomCode,
       session.participantToken,
       transport?.socketFor(session.participantToken),
-      undefined,
+      (result, context) => {
+        if (!['RESOLVED', 'NO_POSITIVE', 'FINALIZING', 'TIE_ROULETTE'].includes(result.phase))
+          navigate(contextRoute(roomCode, context), { replace: true });
+      },
       pageScope,
     );
     observer.current = watcher;
@@ -39,7 +44,7 @@ function RoomResult({ roomCode }: { roomCode: string }) {
       observer.current = null;
       watcher.stop();
     };
-  }, [roomCode, session, transport, pageScope, retry]);
+  }, [roomCode, session, transport, pageScope, retry, navigate]);
 
   if (!session) return <Navigate to="/" replace />;
   if (terminal) return <RoomErrorState code={terminal} />;

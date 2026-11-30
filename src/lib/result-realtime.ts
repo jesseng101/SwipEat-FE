@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ApiError } from '../api/client';
+import type { ContextStateDto } from '../api/types';
 import { getContextState } from '../api/context';
 import { getRoundResult } from '../api/result';
 import { env } from '../config/env';
@@ -24,13 +25,16 @@ export function watchResult(
   roomCode: string,
   token: string,
   socket?: LobbySocket,
-  onState?: (result: Awaited<ReturnType<typeof getRoundResult>>) => void,
+  onState?: (result: Awaited<ReturnType<typeof getRoundResult>>, context: ContextStateDto) => void,
   scope = {},
   connect = true,
+  onSignal?: () => void,
+  onTerminal?: (code: string) => void,
 ) {
   let request: AbortController | undefined;
   let active = true;
   let minimumVersion = -1;
+  let pendingVersion = -1;
   const useMock = env.useMock;
   activateResult(scope);
 
@@ -45,18 +49,46 @@ export function watchResult(
       updateResult(scope, { result: null, epic4: null, error: 'NETWORK_ERROR' });
     }, 10_000);
     try {
-      const result = await getRoundResult(roomCode, token, controller.signal);
-      const state = await getContextState(roomCode, token, controller.signal);
-      if (controller.signal.aborted || result.roomStateVersion < minimumVersion) return;
+      let result = await getRoundResult(roomCode, token, controller.signal);
+      if (controller.signal.aborted) return;
+      if (
+        ['RESOLVED', 'NO_POSITIVE', 'FINALIZING', 'TIE_ROULETTE', 'CANCELLED'].includes(
+          result.phase,
+        )
+      )
+        onSignal?.();
+      let state = await getContextState(roomCode, token, controller.signal);
+      const aligned = () =>
+        (result.phase === 'CANCELLED' && state.round === null) ||
+        (state.round?.roundId === result.roundId &&
+          state.round.roomStateVersion === result.roomStateVersion &&
+          state.round.phase === result.phase);
+      if (!aligned()) {
+        result = await getRoundResult(roomCode, token, controller.signal);
+        if (controller.signal.aborted) return;
+        if (
+          ['RESOLVED', 'NO_POSITIVE', 'FINALIZING', 'TIE_ROULETTE', 'CANCELLED'].includes(
+            result.phase,
+          )
+        )
+          onSignal?.();
+        state = await getContextState(roomCode, token, controller.signal);
+      }
+      if (
+        controller.signal.aborted ||
+        result.roomStateVersion < Math.max(minimumVersion, pendingVersion)
+      )
+        return;
       if (result.phase === 'CANCELLED' && state.round === null) {
         minimumVersion = result.roomStateVersion;
         updateResult(scope, { result, epic4: null, version: minimumVersion, error: null });
-        onState?.(result);
+        onState?.(result, state);
         return;
       }
       if (
         state.round?.roundId !== result.roundId ||
-        state.round.roomStateVersion !== result.roomStateVersion
+        state.round.roomStateVersion !== result.roomStateVersion ||
+        state.round.phase !== result.phase
       ) {
         updateResult(scope, { result: null, epic4: null, error: 'ROUND_CHANGED' });
         return;
@@ -76,7 +108,7 @@ export function watchResult(
         version: result.roomStateVersion,
         error: null,
       });
-      onState?.(result);
+      onState?.(result, state);
     } catch (error) {
       if (controller.signal.aborted) return;
       updateResult(scope, {
@@ -91,9 +123,10 @@ export function watchResult(
 
   function onEvent(payload: unknown) {
     const event = versionedEvent.safeParse(payload);
-    if (!event.success || event.data.roomStateVersion <= minimumVersion) return;
-    minimumVersion = event.data.roomStateVersion;
-    updateResult(scope, { result: null, epic4: null, version: minimumVersion, error: null });
+    if (!event.success || event.data.roomStateVersion <= Math.max(minimumVersion, pendingVersion))
+      return;
+    pendingVersion = event.data.roomStateVersion;
+    onSignal?.();
     void refresh();
   }
 
@@ -105,12 +138,17 @@ export function watchResult(
     active = false;
     request?.abort();
     updateResult(scope, { result: null, epic4: null, error: code });
+    onTerminal?.(code);
   }
 
   const expired = () => terminate('ROOM_EXPIRED');
   const closed = () => terminate('ROOM_CLOSED');
   const left = () => terminate('INVALID_SESSION');
   const onConnect = () => void refresh();
+  const visible = () => {
+    if (document.visibilityState === 'visible') void refresh();
+  };
+  document.addEventListener('visibilitychange', visible);
 
   const onMock = (event: Event) => {
     if ((event as CustomEvent<unknown>).detail === roomCode.toUpperCase()) void refresh();
@@ -136,6 +174,7 @@ export function watchResult(
     refresh,
     stop() {
       active = false;
+      document.removeEventListener('visibilitychange', visible);
       request?.abort();
       if (socket && !useMock) {
         for (const event of resultEvents) socket.off(event, onEvent);

@@ -1,3 +1,5 @@
+import { useRoundResult } from '../lib/use-round-result';
+import { RoundEndedView } from '../components/RoundEndedView';
 import { useEffect, useRef, useId, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
@@ -32,6 +34,7 @@ function VotingConnection({ code }: { code: string }) {
   const navigate = useNavigate();
   const transport = useRoomTransport();
   const scopeId = useId();
+  const [session] = useState(() => getSession(code));
   const state = useVotingStore(
     useShallow((s) => ({
       scope: s.scope,
@@ -57,6 +60,7 @@ function VotingConnection({ code }: { code: string }) {
   const [announcement, setAnnouncement] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
   const submission = useRef<ReturnType<typeof watchVotingSubmission> | null>(null);
+  const resultRefresh = useRef<(() => void) | null>(null);
   const observer = useRef<ReturnType<typeof watchVoting> | null>(null);
   useEffect(() => {
     const session = getSession(code);
@@ -69,6 +73,10 @@ function VotingConnection({ code }: { code: string }) {
       roomCode: code,
       session,
       socket: transport?.socketFor(session.participantToken),
+      onRoundEnded: () => {
+        useVotingStore.setState({ phase: 'ROUND_RECONCILING' });
+        void resultRefresh.current?.();
+      },
       onWaiting: () => navigate(`/room/${code}`, { replace: true }),
       onSessionEnded: () => {
         transport?.disconnect();
@@ -76,7 +84,9 @@ function VotingConnection({ code }: { code: string }) {
       },
     });
     observer.current = connection;
-    const sender = watchVotingSubmission(useVotingStore, connection.scope, session);
+    const sender = watchVotingSubmission(useVotingStore, connection.scope, session, () =>
+      resultRefresh.current?.(),
+    );
     submission.current = sender;
     return () => {
       sender.stop();
@@ -85,9 +95,23 @@ function VotingConnection({ code }: { code: string }) {
       observer.current = null;
     };
   }, [code, navigate, transport, scopeId]);
+  const result = useRoundResult(code, session, observer);
   useEffect(() => {
-    if (ownsScope && state.phase === 'TERMINATED') transport?.disconnect();
-  }, [ownsScope, state.phase, transport]);
+    resultRefresh.current = result.refresh;
+    return () => {
+      resultRefresh.current = null;
+    };
+  }, [result.refresh]);
+  useEffect(() => {
+    if (
+      ownsScope &&
+      state.phase === 'TERMINATED' &&
+      ['ROOM_CLOSED', 'ROOM_EXPIRED', 'INVALID_SESSION', 'NOT_A_PARTICIPANT'].includes(
+        state.termination ?? '',
+      )
+    )
+      transport?.disconnect();
+  }, [ownsScope, state.phase, state.termination, transport]);
   const previousPhase = useRef(state.phase);
   useEffect(() => {
     if (ownsScope && state.phase === 'REVIEW' && previousPhase.current === 'CONFIRM') {
@@ -117,6 +141,14 @@ function VotingConnection({ code }: { code: string }) {
         <p role="alert">{getVotingErrorMessage(state.termination ?? 'CONTEXT_NOT_STARTED')}</p>
         <Link to={`/room/${code}`}>Return to Lobby</Link>
       </section>
+    );
+  if (['ROUND_RECONCILING', 'ROUND_ENDED'].includes(state.phase))
+    return (
+      <RoundEndedView
+        roomCode={code}
+        ended={state.phase === 'ROUND_ENDED'}
+        onCheck={result.refresh}
+      />
     );
   if (state.phase === 'ERROR')
     return (
@@ -153,11 +185,13 @@ function VotingConnection({ code }: { code: string }) {
       ? current
       : null;
   };
-  const isHost = state.roster.some(
-    (member) => member.participantId === state.scope?.participantId && member.isHost,
-  );
-  const hasSubmitted = state.phase === 'SUBMITTED';
-  const resultSession = isHost || hasSubmitted ? getSession(code) : null;
+  const hostSession =
+    ownsScope &&
+    state.roster.some(
+      (member) => member.participantId === state.scope?.participantId && member.isHost,
+    )
+      ? getSession(code)
+      : null;
   return (
     <section className="space-y-5" data-testid="voting-page">
       <p
@@ -353,12 +387,12 @@ function VotingConnection({ code }: { code: string }) {
       )}
       {/* Public-only roster (name, Host, Pending/Submitted) read from the store. */}
       <VoteStatusPanel roster={state.roster} myParticipantId={state.scope?.participantId} />
-      {resultSession && (
+      {hostSession && (
         <VotingHostControls
           roomCode={code}
-          token={resultSession.participantToken}
-          participantId={resultSession.participantId}
-          followResult={hasSubmitted || isHost}
+          token={hostSession.participantToken}
+          snapshot={result.snapshot}
+          onRefresh={result.refresh}
           onTerminal={(reason) => {
             if (state.scope) useVotingStore.getState().terminate(state.scope, reason);
           }}
