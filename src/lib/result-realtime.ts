@@ -71,6 +71,8 @@ export function watchResult(
             }
           : null,
         role: state.me.role,
+        deckSize: state.epic4?.rematchExcludedPlaceCount ?? state.deck?.size ?? null,
+        inRound: state.me.inRound,
         version: result.roomStateVersion,
         error: null,
       });
