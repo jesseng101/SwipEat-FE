@@ -141,10 +141,21 @@ test('Abandon 1/3: cancellation returns everyone to Lobby and clears old drafts'
   const entry = await deck(room.host, room.code);
   await vote(room.guests[1]!, room.code, new Set(), false);
   await vote(room.guests[0]!, room.code, new Set());
-  await room.host.page.getByRole('button', { name: 'Abandon voting', exact: true }).click();
+  // The Host's progress arrives over realtime. A confirmation opened on a stale count is
+  // disabled by design ("The vote counts changed"), so reopen it until it reflects the votes.
   const dialog = room.host.page.getByRole('dialog');
-  await expect(dialog).toContainText('No winner will be chosen.');
-  await dialog.getByRole('button', { name: 'Abandon voting', exact: true }).click();
+  await expect(async () => {
+    await room.host.page
+      .getByRole('button', { name: 'Abandon voting', exact: true })
+      .click({ timeout: 3_000 });
+    await expect(dialog).toContainText('No winner will be chosen.', { timeout: 3_000 });
+    const confirm = dialog.getByRole('button', { name: 'Abandon voting', exact: true });
+    if (!(await confirm.isEnabled())) {
+      await room.host.page.keyboard.press('Escape');
+      throw new Error('vote counts changed while the confirmation was open');
+    }
+    await confirm.click({ timeout: 3_000 });
+  }).toPass({ timeout: 30_000 });
   for (const person of room.everyone) {
     await expect(person.page).toHaveURL(new RegExp(`/room/${room.code}$`));
     const snapshot = await result(person, room.code);

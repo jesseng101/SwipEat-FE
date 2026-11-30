@@ -1454,10 +1454,6 @@ trigger and method labels, and counted votes. The tie fixture keeps the winner
 hidden until the T17 roulette is integrated. Rematch entry points are wired in
 T19, and T18 supplies the pending-voter end-of-round flow.
 
-and reset on a full reload. The Result route currently shows the foundation
-placeholder. T16 supplies the presentation and T18 supplies the pending-voter
-end-of-round flow.
-
 ### Force Finish (T15) with MSW
 
 After generating a deck for a room of at least three people, use the mock
