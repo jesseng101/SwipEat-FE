@@ -21,13 +21,35 @@ import {
   getContextStatus,
   getDeck,
   getMyCriteria,
+  getMyCriteriaState,
   saveCriteriaDraft,
   startContext,
   submitCriteria,
 } from './context';
+import { copyPreviousCriteria } from './result';
 
 const api = `${env.apiUrl}/api/v1`;
 const room = '/rooms/FIVE00';
+
+describe('Epic 4 copy criteria API contract', () => {
+  it('reads an enveloped draft from the BE copy endpoint', async () => {
+    const criteria = criteriaFixture({ status: 'DRAFT' });
+    server.use(
+      http.post(`${api}${room}/context/criteria/me/copy-previous`, ({ request }) => {
+        expect(request.headers.get('Authorization')).toBe(`Bearer ${contextToken}`);
+        return HttpResponse.json({ criteria });
+      }),
+    );
+    await expect(copyPreviousCriteria('FIVE00', contextToken)).resolves.toEqual(criteria);
+  });
+
+  it('preserves eligibility on GET without changing criteria-only consumers', async () => {
+    const response = { criteria: null, canCopyPreviousCriteria: true };
+    server.use(http.get(`${api}${room}/context/criteria/me`, () => HttpResponse.json(response)));
+    await expect(getMyCriteriaState('FIVE00', contextToken)).resolves.toEqual(response);
+    await expect(getMyCriteria('FIVE00', contextToken)).resolves.toBeNull();
+  });
+});
 
 describe('Epic 2 API functions', () => {
   it('sends only criteria input fields when editing a saved DTO', async () => {

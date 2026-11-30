@@ -33,6 +33,10 @@ export function contextRoute(
 ): string {
   const base = `/room/${encodeURIComponent(roomCode)}`;
   if (!state.round) return base;
+  if (['RESOLVED', 'NO_POSITIVE', 'FINALIZING', 'TIE_ROULETTE'].includes(state.round.phase))
+    return `${base}/result`;
+  if (state.round.phase === 'VOTING' && state.me.inRound)
+    return `${base}/${env.enableEpic3Voting ? 'vote' : 'deck'}`;
   // Explicit public-status navigation lets an unsubmitted Host use Proceed. Waiting
   // participants still recover to Lobby by default and never receive private data/decks.
   if (viewingStatus && (state.me.inRound || state.me.role === 'HOST') && !state.deck)

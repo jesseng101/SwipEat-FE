@@ -3,6 +3,8 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
+import * as contextApi from '../api/context';
+import * as resultApi from '../api/result';
 import * as roomsApi from '../api/rooms';
 import type {
   LobbyStateDto,
@@ -17,6 +19,7 @@ import { getSession, saveSession } from '../lib/session';
 import * as socketLib from '../lib/socket';
 import * as voteDraftLib from '../lib/vote-draft';
 import { useVotingStore } from '../stores/voting';
+import { stateFixture } from '../test/context-fixtures';
 import { votingEntry } from '../test/voting-fixtures';
 import { VotingSubmittedPage } from './VotingSubmittedPage';
 
@@ -131,6 +134,7 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
       <RoomTransportContext.Provider value={mockTransport}>
         <Routes>
           <Route path="/room/:roomCode/vote/submitted" element={<VotingSubmittedPage />} />
+          <Route path="/room/:roomCode/result" element={<div>Result Page</div>} />
           <Route path="/room/:roomCode" element={<div>Lobby Page</div>} />
           <Route path="/" element={<div>Home Page</div>} />
         </Routes>
@@ -160,6 +164,44 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
     expect(getVotingSpy).toHaveBeenCalledTimes(1);
     expect(mockSocket.connect).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Guest 2')).toBeInTheDocument();
+  });
+
+  it('refetches the authoritative result on round:resolved and ignores an older event', async () => {
+    const phase = { roundId, roomStateVersion: 2, phase: 'VOTING' } as const;
+    const result = {
+      ...phase,
+      roomStateVersion: 3,
+      phase: 'NO_POSITIVE',
+      resultId: 'result-1',
+      deckId: 'deck-1',
+      trigger: 'ALL_SUBMITTED',
+      method: 'NONE',
+      includedVoterCount: 3,
+      acceptedVoterCount: 3,
+      winnerPlaceId: null,
+      winnerPlaceSnapshotRef: null,
+      tiedTopPlaceIds: [],
+    } as const;
+    const getResult = vi.spyOn(resultApi, 'getRoundResult').mockResolvedValue(phase);
+    const response = stateFixture();
+    const context = vi.spyOn(contextApi, 'getContextState').mockResolvedValue({
+      ...response,
+      round: { ...response.round!, ...phase },
+    });
+    renderPage();
+    await screen.findByTestId('voting-submitted-view');
+    await waitFor(() => expect(context).toHaveBeenCalledTimes(1));
+    await settle();
+    emit('round:resolved', { roundId, roomStateVersion: 1 });
+    expect(getResult).toHaveBeenCalledTimes(1);
+
+    getResult.mockResolvedValue({ ...result, tiedTopPlaceIds: [] });
+    context.mockResolvedValue({
+      ...response,
+      round: { ...response.round!, roundId, roomStateVersion: 3, phase: 'NO_POSITIVE' },
+    });
+    emit('round:resolved', { roundId, roomStateVersion: 3 });
+    expect(await screen.findByText('Result Page')).toBeInTheDocument();
   });
 
   it('fails closed on initial load: Lobby when own status is PENDING', async () => {
@@ -370,6 +412,7 @@ describe('VotingSubmittedPage (on the shared voting observer and store)', () => 
           <NavigationHelper />
           <Routes>
             <Route path="/room/:roomCode/vote/submitted" element={<VotingSubmittedPage />} />
+            <Route path="/room/:roomCode/result" element={<div>Result Page</div>} />
             <Route path="/room/:roomCode" element={<div>Lobby Page</div>} />
             <Route path="/" element={<div>Home Page</div>} />
           </Routes>

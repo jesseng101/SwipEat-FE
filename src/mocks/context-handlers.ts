@@ -3,6 +3,7 @@ import { delay, http, HttpResponse } from 'msw';
 import { env } from '../config/env';
 import { mockContextOptions } from './context-fixtures';
 import { mockContextStore, type MockGeneration } from './context-store';
+import { mockResultState } from './result-store';
 import { bearerToken, readBody, respond } from './http';
 
 const api = (path: string) => `${env.apiUrl}/api/v1${path}`;
@@ -65,9 +66,22 @@ export const contextHandlers = [
     ),
   ),
   http.get(api(`${base}/context/state`), ({ request, params }) =>
-    execute(request, () =>
-      HttpResponse.json(mockContextStore.state(String(params.roomCode), bearerToken(request))),
-    ),
+    execute(request, () => {
+      const code = String(params.roomCode);
+      const token = bearerToken(request);
+      const state = mockContextStore.state(code, token);
+      const mock = mockResultState(code, token, state);
+      return HttpResponse.json(
+        mock?.context ?? {
+          ...state,
+          round: state.round && {
+            ...state.round,
+            roundId: `${code}:${state.round.startedAt}`,
+            roomStateVersion: 0,
+          },
+        },
+      );
+    }),
   ),
   http.get(api(`${base}/deck`), ({ request, params }) =>
     execute(request, () =>

@@ -5,7 +5,12 @@ export function ContextPage() {
   const state = useContextStore((s) => s.state);
   const deck = state?.deck;
   // Defense in depth: a room Host does not automatically have deck membership.
-  if (!state?.me.inRound || state.round?.phase !== 'DECK_READY' || !deck) return null;
+  if (
+    !state?.me.inRound ||
+    (state.round?.phase !== 'DECK_READY' && state.round?.phase !== 'VOTING') ||
+    !deck
+  )
+    return null;
   return (
     <section
       aria-labelledby="deck-ready-title"
