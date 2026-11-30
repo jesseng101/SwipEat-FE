@@ -10,6 +10,7 @@ import { CreateRoomPage } from './pages/CreateRoomPage';
 import { HomePage } from './pages/HomePage';
 import { JoinRoomPage } from './pages/JoinRoomPage';
 import { LobbyPage } from './pages/LobbyPage';
+import { ResultPage } from './pages/ResultPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { VotingSubmittedPage } from './pages/VotingSubmittedPage';
 import { VotingPage } from './pages/VotingPage';
@@ -28,6 +29,7 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <LobbyPage /> },
           { path: 'vote/submitted', element: <VotingSubmittedPage /> },
+          { path: 'result', element: <ResultPage /> },
           { path: 'vote', element: <VotingPage /> },
           {
             element: <ContextBoundary />,

@@ -1433,3 +1433,32 @@ after that deployment.
 - **No `[MSW] Mocking enabled.` in the console** – check `VITE_USE_MOCK=true`, restart `npm run dev`, then hard-reload. Some embedded or private browser windows block service workers; the app then falls back to the real API and logs a warning.
 - **Port 5173 already in use** – stop the other process, or run `npm run dev -- --port 5174` and set the backend's `FRONTEND_URL` to match.
 - **CORS error when calling the backend** – the backend's `FRONTEND_URL` must be exactly `http://localhost:5173` (or the port you use).
+
+## Epic 4 frontend foundation (T14)
+
+Run Vite with `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`.
+Create a mock room with three members, submit criteria and generate a deck.
+In the browser console, use the room code of that mock room:
+
+```js
+const { setMockResult } = await import('/src/mocks/result-store.ts');
+setMockResult('FIVE00', 'direct');
+```
+
+Open `/room/FIVE00/result` in the same mock session. Switch fixtures to
+`voting`, `finalizing`, `tie`, `all-pass`, `forced`, or `forced-no-positive`
+to check recovery without a live backend. A tie fixture needs two deck places.
+The fixture triggers a refetch on the Result route. These fixtures are in-memory
+and reset on a full reload. On the Result route, verify the winner snapshot,
+trigger and method labels, and counted votes. The tie fixture keeps the winner
+hidden until the T17 roulette is integrated. Rematch entry points are wired in
+T19, and T18 supplies the pending-voter end-of-round flow.
+
+### Force Finish (T15) with MSW
+
+After generating a deck for a room of at least three people, use the mock
+fixture above with `setMockResult('FIVE00', 'voting', 2)` in the Host tab.
+Open voting status as the Host. Force Finish should show the counted and pending
+counts in the confirmation. Cancel should keep the round open. Confirm should
+open the Result route. Use `'voting', 1` to check the insufficient votes state.
+Abandon Voting has a separate control and confirmation in T28.

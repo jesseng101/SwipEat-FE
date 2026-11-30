@@ -2,9 +2,11 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 
+import { RoomErrorState } from '../components/RoomErrorState';
 import { VotingErrorState, type VotingErrorKind } from '../components/VotingErrorState';
 import { VotingSubmittedView } from '../components/VotingSubmittedView';
 import { useRoomTransport } from '../lib/room-transport';
+import { VotingHostControls } from '../components/VotingHostControls';
 import { getSession } from '../lib/session';
 import { clearVoteDrafts } from '../lib/vote-draft';
 import { watchVoting } from '../lib/voting-realtime';
@@ -46,6 +48,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
   // Hold the session in state: getSession re-reads storage and returns a new object every call.
   const [session, setSession] = useState(() => (roomCode ? getSession(roomCode) : null));
   const [retryCount, setRetryCount] = useState(0);
+  const [forceFinishTerminal, setForceFinishTerminal] = useState<string | null>(null);
 
   const state = useVotingStore(
     useShallow((s) => ({
@@ -106,6 +109,7 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
 
   if (ownsScope && state.phase === 'TERMINATED') {
     const reason = state.termination ?? 'INVALID_SESSION';
+    if (forceFinishTerminal) return <RoomErrorState code={forceFinishTerminal} />;
     return (
       <VotingErrorState
         kind={terminationKind(reason)}
@@ -142,10 +146,22 @@ function VotingSubmittedInner({ roomCode }: { roomCode?: string }) {
   }
 
   return (
-    <VotingSubmittedView
-      roster={state.roster}
-      myParticipantId={session.participantId}
-      onBackToLobby={toLobby}
-    />
+    <>
+      <VotingSubmittedView
+        roster={state.roster}
+        myParticipantId={session.participantId}
+        onBackToLobby={toLobby}
+      />
+      <VotingHostControls
+        roomCode={roomCode}
+        participantId={session.participantId}
+        token={session.participantToken}
+        followResult
+        onTerminal={(code) => {
+          if (code === 'ROOM_EXPIRED' || code === 'ROOM_CLOSED') setForceFinishTerminal(code);
+          if (state.scope) useVotingStore.getState().terminate(state.scope, code);
+        }}
+      />
+    </>
   );
 }

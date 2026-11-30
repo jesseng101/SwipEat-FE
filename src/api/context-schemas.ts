@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { rematchRequestSchema, resultRoundPhaseSchema } from './result-schemas';
 
 import type {
   ContextOptionsDto,
@@ -48,13 +49,7 @@ export const allergySchema = z.enum([
   'SOY',
   'SESAME',
 ]);
-export const roundPhaseSchema = z.enum([
-  'COLLECTING',
-  'GENERATING',
-  'NO_MATCH',
-  'DECK_READY',
-  'CANCELLED',
-]);
+export const roundPhaseSchema = resultRoundPhaseSchema;
 
 function optionSchema<T extends z.ZodType>(value: T) {
   return z.object({ value, label: z.string() });
@@ -72,6 +67,9 @@ export const contextOptionsSchema = z.object({
 }) satisfies z.ZodType<ContextOptionsDto>;
 
 export const roundDtoSchema = z.object({
+  roundId: z.string().min(1).optional(),
+  previousRoundId: z.string().min(1).nullable().optional(),
+  roomStateVersion: z.number().int().nonnegative().optional(),
   roundNo: z.number().int().positive(),
   phase: roundPhaseSchema,
   startedAt: z.iso.datetime(),
@@ -148,9 +146,37 @@ export const masterDeckSchema = z
       ctx.addIssue({ code: 'custom', message: 'Invalid deck size or order.' });
   }) satisfies z.ZodType<MasterDeckDto>;
 
+const votingCount = z.number().int().nonnegative();
+const epic4ContextSchema = z.object({
+  resultPresentation: z
+    .object({
+      winnerPlace: deckPlaceSchema.nullable(),
+      tiedPlaces: z.array(deckPlaceSchema).max(20),
+    })
+    .nullable(),
+  votingProgress: z
+    .object({
+      includedCount: votingCount,
+      acceptedCount: votingCount,
+      pendingCount: votingCount,
+    })
+    .nullable(),
+  hostActions: z
+    .object({
+      canForceFinish: z.boolean(),
+      canAbandon: z.boolean(),
+    })
+    .nullable(),
+  rematchRequest: rematchRequestSchema.nullable(),
+  rematchExcludedPlaceCount: z.number().int().positive().nullable().optional(),
+});
+
+export type Epic4ContextState = z.infer<typeof epic4ContextSchema>;
+
 export const contextStateSchema = z
   .object({
     round: roundDtoSchema.nullable(),
+    epic4: epic4ContextSchema.nullable().optional(),
     me: z.object({
       participantId: z.uuid(),
       role: z.enum(['HOST', 'GUEST']),
@@ -189,12 +215,23 @@ export const contextStateSchema = z
               state.myCriteria !== null ||
               state.deck !== null) ||
           (state.deck !== null &&
-            (state.round.phase !== 'DECK_READY' || state.deck.roundNo !== state.round.roundNo)) ||
+            (![
+              'DECK_READY',
+              'VOTING',
+              'FINALIZING',
+              'TIE_ROULETTE',
+              'RESOLVED',
+              'NO_POSITIVE',
+            ].includes(state.round.phase) ||
+              state.deck.roundNo !== state.round.roundNo)) ||
           (state.me.inRound && state.round.phase === 'DECK_READY' && state.deck === null));
     if (invalid) ctx.addIssue({ code: 'custom', message: 'Inconsistent round recovery state.' });
   }) satisfies z.ZodType<ContextStateDto>;
 
-export const myCriteriaResponseSchema = z.object({ criteria: myCriteriaDtoSchema.nullable() });
+export const myCriteriaResponseSchema = z.object({
+  criteria: myCriteriaDtoSchema.nullable(),
+  canCopyPreviousCriteria: z.boolean().optional(),
+});
 export const savedCriteriaResponseSchema = z.object({ criteria: myCriteriaDtoSchema });
 export const deckResponseSchema = z.object({ deck: masterDeckSchema });
 // Generate succeeds for a room Host outside the round without disclosing the deck (§6.8).
