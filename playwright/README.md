@@ -91,3 +91,19 @@ An acknowledged criteria Submit followed by a failed recovery read is also cover
 Only the stated browser transport failures are injected; business responses come
 from the real BE. See [the T17 guide](../docs/epic3-integration.md) for setup, route
 policy, evidence and acceptance that still requires staging/QA.
+
+### Epic 4 Force Finish (T15)
+
+Run against an Epic 4 backend that supports auto-finalization and Force Finish,
+with a seeded database. Set `VITE_ENABLE_EPIC3_VOTING=true` and
+`VITE_USE_MOCK=false` for the frontend. Run the focused browser scenarios:
+
+```powershell
+$env:E2E_EPIC4 = '1'
+npx playwright test --project=epic3 --retries=0 playwright/tests/15-voting-force-finish.spec.ts
+```
+
+Set `E2E_BASE_URL` and `E2E_API_URL` for nondefault local ports.
+The tests cover a Host finishing with two accepted votes and a final ballot
+competing with Force Finish. They read the committed result from the API and
+check that the Host and a submitted Guest both reach Result.
