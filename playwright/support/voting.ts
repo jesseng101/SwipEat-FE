@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 import { OPEN_CRITERIA, type Participant, type Room } from './room';
 
 export async function reachVoting(room: Room): Promise<void> {
@@ -11,12 +11,19 @@ export async function reachVoting(room: Room): Promise<void> {
   }
 }
 
+/** The deck accepts one decision per 300 ms (AC-03.4). A person never taps faster; the suite must not either. */
+export const SWIPE_PACE_MS = 320;
+export async function swipeClick(control: Locator): Promise<void> {
+  await control.click();
+  await control.page().waitForTimeout(SWIPE_PACE_MS);
+}
+
 /** Swipes every card with the buttons: Like on even positions, Pass on odd ones. */
 export async function swipeAll(person: Participant, total = 20): Promise<void> {
   for (let i = 0; i < total; i++) {
     const button = person.page.getByTestId(i % 2 === 0 ? 'swipe-like' : 'swipe-pass');
     await expect(button).toBeEnabled();
-    await button.click();
+    await swipeClick(button);
   }
   await expect(person.page.getByTestId('ballot-review')).toBeVisible();
 }

@@ -26,6 +26,9 @@ export interface SwipeDeckProps {
  * `onChoose`, and a card is consumed once: the store only accepts the choice for the current
  * card, and a gesture or key that fires while one is already in flight is ignored (FR-08, VE-05).
  */
+/** Minimum time between two accepted decisions on the deck. */
+const CHOICE_COOLDOWN_MS = 300;
+
 export function SwipeDeck({
   place,
   index,
@@ -41,6 +44,10 @@ export function SwipeDeck({
   const [details, setDetails] = useState({ placeId: place.placeId, open: false });
   const root = useRef<HTMLDivElement>(null);
   const consumed = useRef(false);
+  // One gesture is one decision (AC-03.4, FR-08, VE-05): a click that follows an accepted choice
+  // within this window is the tail of the same double click, not a vote on the next card.
+  const lastAccepted = useRef(Number.NEGATIVE_INFINITY);
+  const tooSoon = () => Date.now() - lastAccepted.current < CHOICE_COOLDOWN_MS;
   const gesture = useRef<{
     pointerId: number;
     placeId: string;
@@ -65,16 +72,18 @@ export function SwipeDeck({
   };
 
   const choose = (decision: BallotDecision) => {
-    if (locked || consumed.current) return;
+    if (locked || consumed.current || tooSoon()) return;
     consumed.current = true;
     cancel();
     if (onChoose(decision) === false) consumed.current = false;
+    else lastAccepted.current = Date.now();
   };
   const undo = () => {
-    if (locked || consumed.current || !canUndo) return;
+    if (locked || consumed.current || !canUndo || tooSoon()) return;
     consumed.current = true;
     cancel();
     if (onUndo() === false) consumed.current = false;
+    else lastAccepted.current = Date.now();
   };
 
   const onPointerDown = (e: React.PointerEvent) => {

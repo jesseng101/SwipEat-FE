@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { votingEntry } from '../test/voting-fixtures';
 import { SWIPE_THRESHOLD_PX, SwipeDeck, type SwipeDeckProps } from './SwipeDeck';
@@ -48,6 +48,14 @@ function drag(dx: number, pointerId = 1) {
 }
 
 describe('SwipeDeck (T09)', () => {
+  // A controlled clock: `later()` is a person who waits before the next gesture.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const later = (ms = 400) => vi.setSystemTime(Date.now() + ms);
   it('shows the card with progress and the three controls', () => {
     setup();
     expect(screen.getByText('Card 1 of 3: Place 1')).toBeInTheDocument();
@@ -148,18 +156,50 @@ describe('SwipeDeck (T09)', () => {
     expect(screen.getByTestId('swipe-like')).toHaveFocus();
     fireEvent.keyDown(like, { key: 'ArrowRight', repeat: true });
     expect(onChoose).toHaveBeenCalledTimes(1);
+    later();
     fireEvent.keyDown(like, { key: 'ArrowLeft' });
     expect(onChoose.mock.calls).toEqual([['LIKE'], ['PASS']]);
   });
-  it('accepts rapid taps on consecutive cards: browsers raise click detail for taps in the same spot', () => {
+  it('one double click records one decision: the second click lands on the next card within 300 ms (AC-03.4, VE-05)', () => {
     const { onChoose, rerender } = setup();
     const like = screen.getByTestId('swipe-like');
     fireEvent.click(like, { detail: 1 });
     rerender({ place: places[1]!, index: 1, canUndo: true });
+    later(120);
     fireEvent.click(like, { detail: 2 });
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith('LIKE');
+  });
+  it('blocks Pass, keys and Undo too during the 300 ms after an accepted choice', () => {
+    const { onChoose, onUndo, rerender } = setup();
+    fireEvent.click(screen.getByTestId('swipe-like'));
+    rerender({ place: places[1]!, index: 1, canUndo: true });
+    later(299);
+    fireEvent.click(screen.getByTestId('swipe-pass'));
+    fireEvent.keyDown(screen.getByTestId('swipe-like'), { key: 'ArrowLeft' });
+    fireEvent.click(screen.getByTestId('swipe-undo'));
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onUndo).not.toHaveBeenCalled();
+  });
+  it('accepts the next card once 300 ms have passed', () => {
+    const { onChoose, rerender } = setup();
+    const like = screen.getByTestId('swipe-like');
+    fireEvent.click(like, { detail: 1 });
+    rerender({ place: places[1]!, index: 1, canUndo: true });
+    later(300);
+    fireEvent.click(like, { detail: 1 });
     rerender({ place: places[2]!, index: 2, canUndo: true });
-    fireEvent.click(like, { detail: 3 });
+    later(300);
+    fireEvent.click(like, { detail: 1 });
     expect(onChoose).toHaveBeenCalledTimes(3);
+  });
+  it('a refused choice does not start the cooldown', () => {
+    const { onChoose } = setup();
+    onChoose.mockReturnValueOnce(false);
+    const like = screen.getByTestId('swipe-like');
+    fireEvent.click(like);
+    fireEvent.click(like);
+    expect(onChoose).toHaveBeenCalledTimes(2);
   });
   it('does not turn a vertical drag or right mouse button into a vote', () => {
     const { onChoose } = setup();
