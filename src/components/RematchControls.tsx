@@ -211,6 +211,7 @@ export function RematchControls({
         <dialog
           ref={dialog}
           aria-labelledby={title}
+          aria-describedby={`${title}-summary`}
           aria-busy={busy}
           className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md max-h-[calc(100dvh-2rem)] space-y-4 overflow-y-auto rounded-2xl border border-line bg-surface p-5 text-ink shadow-xl backdrop:bg-black/40"
           onCancel={(event) => {
@@ -221,7 +222,7 @@ export function RematchControls({
           <h2 id={title} className="text-xl font-extrabold">
             Start a new round?
           </h2>
-          <p>The room and its current members stay the same.</p>
+          <p id={`${title}-summary`}>The room and its current members stay the same.</p>
           <p>
             {deckSize === null
               ? 'All places from the last round will be excluded.'

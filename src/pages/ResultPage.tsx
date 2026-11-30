@@ -25,6 +25,8 @@ function RoomResult({ roomCode }: { roomCode: string }) {
   const [retry, setRetry] = useState(0);
   const [terminal, setTerminal] = useState<string | null>(null);
   const observer = useRef<ReturnType<typeof watchResult> | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusedResult = useRef<string | null>(null);
   const { scope, result, epic4, role, version, deckSize, inRound, error } = useResultStore();
 
   useEffect(() => {
@@ -45,6 +47,15 @@ function RoomResult({ roomCode }: { roomCode: string }) {
       watcher.stop();
     };
   }, [roomCode, session, transport, pageScope, retry, navigate]);
+
+  // Move keyboard and screen-reader focus to the outcome once per committed result (NFR-07).
+  const committedId =
+    pageScope === scope && result && 'resultId' in result ? result.resultId : null;
+  useEffect(() => {
+    if (!committedId || focusedResult.current === committedId) return;
+    focusedResult.current = committedId;
+    heading.current?.focus();
+  }, [committedId]);
 
   if (!session) return <Navigate to="/" replace />;
   if (terminal) return <RoomErrorState code={terminal} />;
@@ -95,7 +106,12 @@ function RoomResult({ roomCode }: { roomCode: string }) {
       aria-labelledby="result-title"
     >
       <header className="space-y-3">
-        <h1 id="result-title" className="text-2xl font-extrabold text-ink sm:text-3xl">
+        <h1
+          id="result-title"
+          ref={heading}
+          tabIndex={-1}
+          className="text-2xl font-extrabold text-ink focus:outline-none sm:text-3xl"
+        >
           {noPositive ? 'No venue received a Like' : directWinner ? 'Winning venue' : 'Tied result'}
         </h1>
         <div className="flex flex-wrap gap-2">
