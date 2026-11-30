@@ -45,6 +45,7 @@ const errorMessages = {
     'Confirm that participants who have not submitted will wait for the next round.',
   DECK_ALREADY_FINALIZED: 'The group’s places are already ready.',
   CRITERIA_LOCKED: 'Criteria are locked because generation has started.',
+  CRITERIA_ALREADY_SUBMITTED: 'Your criteria are already submitted, so a copy cannot replace them.',
   CRITERIA_UNCHANGED: 'Review and change your criteria before trying again.',
   GENERATION_IN_PROGRESS: 'The group’s places are being prepared. Please wait.',
   NO_MATCHING_PLACES: 'No places match the group’s mandatory constraints.',
