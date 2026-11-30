@@ -70,6 +70,7 @@ export function watchResult(
               hostActions: state.me.role === 'HOST' ? state.epic4.hostActions : null,
             }
           : null,
+        role: state.me.role,
         version: result.roomStateVersion,
         error: null,
       });
