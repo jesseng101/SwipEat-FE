@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import type { DeckPlaceDto } from '../api/types';
 import { PlaceCard } from './PlaceCard';
 
@@ -60,7 +60,7 @@ function Wheel({
   const callback = useRef(onReveal);
   useEffect(() => {
     callback.current = onReveal;
-  }, [onReveal]);
+  });
   const reveal = () => {
     if (done.current) return;
     done.current = true;
@@ -68,7 +68,10 @@ function Wheel({
     callback.current();
   };
   useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const media =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
     const key = `swipeat:roulette-seen:${roomCode}:${resultId}`;
     let seen = false;
     if (!initialized.current) {
@@ -80,7 +83,7 @@ function Wheel({
         seen = true;
       }
     }
-    if (seen || media.matches) reveal();
+    if (seen || media?.matches) reveal();
     let frame = 0;
     let nextFrame = 0;
     if (!done.current)
@@ -89,15 +92,16 @@ function Wheel({
       });
     const timer = setTimeout(reveal, 3200);
     const changed = () => {
-      if (media.matches) reveal();
+      if (media?.matches) reveal();
     };
-    media.addEventListener('change', changed);
+    media?.addEventListener('change', changed);
     return () => {
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(nextFrame);
-      media.removeEventListener('change', changed);
+      media?.removeEventListener('change', changed);
     };
+    // Reveal is guarded by the result's own mounted instance; callback ref is synced before the effect.
   }, [roomCode, resultId]);
   const winner = candidates.find((place) => place.placeId === winnerPlaceId)!;
   const rotation = rouletteRotation(ids.length, ids.indexOf(winnerPlaceId));

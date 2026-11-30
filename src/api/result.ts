@@ -1,6 +1,6 @@
 ﻿import { roomCodeSchema } from '../lib/validation';
 import { ApiError, apiRequest } from './client';
-import { contextStateSchema, myCriteriaDtoSchema } from './context-schemas';
+import { contextStateSchema, savedCriteriaResponseSchema } from './context-schemas';
 import {
   abandonedRoundSchema,
   committedResultSchema,
@@ -71,11 +71,15 @@ export function startRematch(roomCode: string, token: string, signal?: AbortSign
   });
 }
 
-export function copyPreviousCriteria(roomCode: string, token: string, signal?: AbortSignal) {
-  return apiRequest(`${resultRoomPath(roomCode)}/context/criteria/me/copy-previous`, {
-    method: 'POST',
-    token,
-    signal,
-    schema: myCriteriaDtoSchema,
-  });
+export async function copyPreviousCriteria(roomCode: string, token: string, signal?: AbortSignal) {
+  const response = await apiRequest(
+    `${resultRoomPath(roomCode)}/context/criteria/me/copy-previous`,
+    {
+      method: 'POST',
+      token,
+      signal,
+      schema: savedCriteriaResponseSchema,
+    },
+  );
+  return response.criteria;
 }

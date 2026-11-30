@@ -62,12 +62,15 @@ export async function getMyCriteria(
   token: string,
   signal?: AbortSignal,
 ): Promise<MyCriteriaDto | null> {
-  const response = await apiRequest(`${roomPath(roomCode)}/context/criteria/me`, {
+  return (await getMyCriteriaState(roomCode, token, signal)).criteria;
+}
+
+export function getMyCriteriaState(roomCode: string, token: string, signal?: AbortSignal) {
+  return apiRequest(`${roomPath(roomCode)}/context/criteria/me`, {
     token,
     signal,
     schema: myCriteriaResponseSchema,
   });
-  return response.criteria;
 }
 
 export async function saveCriteriaDraft(
