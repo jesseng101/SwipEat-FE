@@ -1,7 +1,7 @@
 import { API_URL, PRESETS } from '../support/env';
 import { expect, test } from '../support/fixtures';
 import type { Participant, Room } from '../support/room';
-import { reachVoting, submitVote, swipeAll } from '../support/voting';
+import { reachVoting, submitVote, swipeAll, swipeClick } from '../support/voting';
 
 /**
  * E3-T20 (QA, Vy) – extra Epic 3 scenarios beyond specs 14/15, mapped to the test cases in the
@@ -48,10 +48,10 @@ test('TC_EP3_23/24/26: Undo goes back one card, is disabled on card 1 and surviv
   const { page } = room.guests[0]!;
   const deck = page.getByTestId('swipe-deck');
   await expect(page.getByTestId('swipe-undo')).toBeDisabled();
-  await page.getByTestId('swipe-like').click();
-  await page.getByTestId('swipe-pass').click();
+  await swipeClick(page.getByTestId('swipe-like'));
+  await swipeClick(page.getByTestId('swipe-pass'));
   await expect(deck).toContainText('Card 3 of 20');
-  await page.getByTestId('swipe-undo').click();
+  await swipeClick(page.getByTestId('swipe-undo'));
   await expect(deck).toContainText('Card 2 of 20');
   await expect(page.getByTestId('swipe-undo')).toBeDisabled();
   await page.reload();
@@ -129,7 +129,7 @@ test('TC_EP3_31: blocked storage shows the warning and the vote still works in m
   });
   await page.reload();
   await expect(page.getByTestId('swipe-deck')).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId('swipe-like').click();
+  await swipeClick(page.getByTestId('swipe-like'));
   await expect(
     page.getByRole('alert').filter({ hasText: 'could not save your choices' }),
   ).toBeVisible();

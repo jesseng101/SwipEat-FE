@@ -5,7 +5,7 @@ vi.mock('../config/env', async (original) => {
 });
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as VotingRealtime from '../lib/voting-realtime';
 import type * as ContextRealtime from '../lib/context-realtime';
 import { routes } from '../routes';
@@ -44,7 +44,14 @@ import { mockNativeDialog } from '../test/native-dialog';
 mockNativeDialog();
 const code = 'FIVE00',
   token = 'mock-token-FIVE00-1';
+// The deck ignores a second choice within 300 ms (AC-03.4). These tests step through cards faster
+// than a person can, so give them a clock that moves on between reads.
+let clock = 0;
+let dateNow: ReturnType<typeof vi.spyOn> | null = null;
+afterEach(() => dateNow?.mockRestore());
 beforeEach(async () => {
+  clock = Date.now();
+  dateNow = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 400));
   localStorage.clear();
   mockRoomStore.reset();
   mockContextStore.reset();
