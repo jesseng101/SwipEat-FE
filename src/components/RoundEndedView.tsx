@@ -24,11 +24,16 @@ export function RoundEndedView({
           : 'Your vote is locked while we verify whether it was accepted.'}
       </p>
       {ended ? (
-        <Link to={`/room/${roomCode}/result`}>View result</Link>
+        <Link
+          to={`/room/${roomCode}/result`}
+          className="inline-flex min-h-12 items-center justify-center rounded-xl bg-brand-500 px-4 py-2 font-bold text-on-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
+        >
+          View result
+        </Link>
       ) : (
         <button
           type="button"
-          className="min-h-12 rounded-xl border border-line px-4"
+          className="min-h-12 rounded-xl border border-line px-4 py-2 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-800"
           onClick={onCheck}
         >
           Check round status

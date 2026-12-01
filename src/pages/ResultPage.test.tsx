@@ -110,6 +110,19 @@ describe('Epic 4 Result page', () => {
     show(direct);
     const heading = await screen.findByRole('heading', { name: 'Winning venue' });
     expect(heading).toHaveFocus();
+    expect(screen.getByText('Result ready')).toHaveAttribute('role', 'status');
+  });
+
+  it('wraps long venue names without omitting accessible text badges on Result', async () => {
+    const longPlace: DeckPlaceDto = {
+      ...place,
+      name: 'Supercalifragilisticexpialidocious Restaurant With An Extraordinarily Long Unbroken VenueTitleFor375pxCheck',
+    };
+    show({ ...direct, winnerPlaceId: longPlace.placeId }, 'GUEST', longPlace);
+    const nameHeading = await screen.findByRole('heading', { name: longPlace.name });
+    expect(nameHeading).toHaveClass('wrap-anywhere');
+    expect(screen.getByText('Everyone voted')).toBeVisible();
+    expect(screen.getByText('Top score')).toBeVisible();
   });
 
   it('describes the rematch dialog, closes it with Escape and returns focus to its trigger', async () => {

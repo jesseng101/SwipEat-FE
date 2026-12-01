@@ -696,4 +696,19 @@ describe('E4-T27 copy previous criteria opt-in', () => {
     await screen.findByText('There are no previous submitted criteria to copy.');
     expect(screen.getByLabelText('Use my previous criteria')).toBeDisabled();
   });
+  it('never replaces already submitted criteria and shows CRITERIA_ALREADY_SUBMITTED', async () => {
+    offer(true);
+    server.use(
+      http.post(copyUrl, () =>
+        HttpResponse.json(
+          { error: { code: 'CRITERIA_ALREADY_SUBMITTED', message: 'submitted' } },
+          { status: 409 },
+        ),
+      ),
+    );
+    await open();
+    fireEvent.click(await screen.findByLabelText('Use my previous criteria'));
+    await screen.findByText('Your criteria are already submitted, so a copy cannot replace them.');
+    expect(screen.getByLabelText('Use my previous criteria')).toBeDisabled();
+  });
 });
