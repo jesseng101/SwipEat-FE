@@ -79,9 +79,9 @@ describe('Epic 4 Force Finish controls', () => {
     const dialog = screen.getByRole('dialog');
     const cancel = screen.getByRole('button', { name: 'Cancel' });
     expect(cancel).toHaveFocus();
-    expect(dialog).toHaveTextContent('2 of 3 votes would be counted');
+    expect(dialog).toHaveTextContent('2 of 3 would be counted');
     expect(dialog).toHaveTextContent('1 pending participant would be excluded');
-    expect(dialog).toHaveTextContent('infer individual choices');
+    expect(dialog).toHaveTextContent('A small counted group may let others guess choices');
     fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true });
     expect(screen.getByRole('button', { name: 'Force Finish Now' })).toHaveFocus();
     fireEvent(dialog, new Event('cancel', { cancelable: true }));

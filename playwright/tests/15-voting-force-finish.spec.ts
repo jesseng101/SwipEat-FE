@@ -49,7 +49,7 @@ test.describe('Epic 4 Host Force Finish against the real backend', () => {
         }
 
         await forceButton.click();
-        await expect(host.page.getByRole('dialog')).toContainText('2 of 3 votes would be counted');
+        await expect(host.page.getByRole('dialog')).toContainText('2 of 3 would be counted');
         const forceReady = race
           ? host.page.waitForRequest(isForcePost)
           : host.page.waitForResponse((response) => isForcePost(response.request()));
