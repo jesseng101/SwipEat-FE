@@ -224,14 +224,13 @@ export function ForceFinishControls({
               Finish voting early?
             </h2>
             <p id={`${id}-summary`}>
-              {confirmation.acceptedCount} of {confirmation.includedCount} votes would be counted.{' '}
+              {confirmation.acceptedCount} of {confirmation.includedCount} would be counted.{' '}
               {confirmation.pendingCount} pending{' '}
               {confirmation.pendingCount === 1 ? 'participant would' : 'participants would'} be
               excluded.
             </p>
             <p id={`${id}-warning`}>
-              This cannot be undone. When only a few votes are counted, others may be able to infer
-              individual choices.
+              This cannot be undone. A small counted group may let others guess choices.
             </p>
             {working && <p role="status">Checking the round…</p>}
             {mode === 'unconfirmed' && (
