@@ -6,7 +6,7 @@ import type { Browser } from '@playwright/test';
 import { API_URL, PRESETS } from '../support/env';
 import { expect, test } from '../support/fixtures';
 import type { Participant, Room } from '../support/room';
-import { reachVoting, submitVote, swipeAll } from '../support/voting';
+import { reachVoting, submitVote, swipeAll, swipeClick } from '../support/voting';
 
 /**
  * E3-T19/T20 (QA, Vy) – scenarios that need the database or controlled failures, so they run only
@@ -110,7 +110,7 @@ test('TC_EP3_08/10/16/18/21/25: place card, View Details, drag swipe, double cli
   // Finish: Review with 12 items, no Undo after the last card
   for (let i = 0; i < 12; i++) {
     if (await page.getByTestId('ballot-review').isVisible()) break;
-    await page.getByTestId('swipe-pass').click();
+    await swipeClick(page.getByTestId('swipe-pass'));
   }
   await expect(page.getByTestId('ballot-review')).toBeVisible();
   await expect(page.getByTestId('swipe-undo')).toHaveCount(0);
@@ -120,25 +120,26 @@ test('TC_EP3_08/10/16/18/21/25: place card, View Details, drag swipe, double cli
   await context.close();
 });
 
-// KNOWN DEFECT (reported as bug, see master test plan TC_EP3_18): the second click of a quick
-// double click lands on the NEXT card and records it too, so one gesture consumes two cards.
-// `test.fail` keeps the suite green while the bug is open and turns red once it is fixed.
-test.fail(
-  'TC_EP3_18: a quick double click on Like records one decision and advances one card',
-  async ({ browser }) => {
-    const { context, page } = await openFixture(browser, 'E3DC12');
-    const deck = page.getByTestId('swipe-deck');
-    await expect(deck).toContainText('Card 1 of 12', { timeout: 30_000 });
-    const like = page.getByTestId('swipe-like');
-    await like.click();
-    await page.waitForTimeout(120);
-    await like.click();
-    await expect(deck).toContainText(/Card [23] of 12/);
-    await page.waitForTimeout(500);
-    await expect(deck).toContainText('Card 2 of 12', { timeout: 2000 });
-    await context.close();
-  },
-);
+// TC_EP3_18 (AB#156): the deck accepts one decision per 300 ms, so the second click of a quick
+// double click is the tail of the same gesture and must not consume the next card.
+test('TC_EP3_18: a quick double click on Like records one decision and advances one card', async ({
+  browser,
+}) => {
+  const { context, page } = await openFixture(browser, 'E3DC12');
+  const deck = page.getByTestId('swipe-deck');
+  await expect(deck).toContainText('Card 1 of 12', { timeout: 30_000 });
+  const like = page.getByTestId('swipe-like');
+  await like.click();
+  await page.waitForTimeout(120);
+  await like.click();
+  await page.waitForTimeout(500);
+  await expect(deck).toContainText('Card 2 of 12', { timeout: 2000 });
+  // A deliberate tap after the cooldown is a new decision.
+  await page.waitForTimeout(320);
+  await like.click();
+  await expect(deck).toContainText('Card 3 of 12');
+  await context.close();
+});
 
 test('TC_EP3_12: the next card image is requested before the card is shown (preload)', async ({
   openRoom,
@@ -164,7 +165,7 @@ test('TC_EP3_20: one-card deck goes straight to Review after the only decision',
 }) => {
   const { context, page } = await openFixture(browser, 'E3DEC1');
   await expect(page.getByTestId('swipe-deck')).toContainText('Card 1 of 1', { timeout: 30_000 });
-  await page.getByTestId('swipe-like').click();
+  await swipeClick(page.getByTestId('swipe-like'));
   await expect(page.getByTestId('ballot-review')).toBeVisible();
   await expect(page.getByTestId('swipe-undo')).toHaveCount(0);
   await context.close();
@@ -274,7 +275,7 @@ test('TC_EP3_62/63/61: room expiry mid-vote ends every screen, clears drafts, re
       if (r.method() === 'POST' && /\/voting\/ballot/.test(r.url())) posts.push(r.url());
     });
   const entry = await (await authed(bao, room, '')).json();
-  for (let i = 0; i < 3; i++) await bao.page.getByTestId('swipe-like').click();
+  for (let i = 0; i < 3; i++) await swipeClick(bao.page.getByTestId('swipe-like'));
   sql(`update rooms set expires_at = now() - interval '1 minute' where room_code='${room.code}'`);
   for (const p of room.everyone)
     await expect(p.page.getByTestId('swipe-deck')).toHaveCount(0, { timeout: 100_000 });
@@ -350,7 +351,7 @@ test('TC_EP3_07/60/65/59/70: timeout removal, Host transfer, departed voter ball
   );
   expect(choices).toBe('20');
   // Host loses the connection beyond the grace period: Host role moves, An and Minh keep voting (TC_60)
-  for (let i = 0; i < 4; i++) await an.page.getByTestId('swipe-like').click();
+  for (let i = 0; i < 4; i++) await swipeClick(an.page.getByTestId('swipe-like'));
   await host.context.setOffline(true);
   await expect
     .poll(
@@ -399,7 +400,7 @@ test('TC_EP3_29/30: mismatching or foreign local drafts are deleted, never reuse
   await reachVoting(room);
   const bao = room.guests[0]!;
   const { participantId } = await bao.session(room.code);
-  for (let i = 0; i < 3; i++) await bao.page.getByTestId('swipe-like').click();
+  for (let i = 0; i < 3; i++) await swipeClick(bao.page.getByTestId('swipe-like'));
   // a draft of another participant/round in the same browser profile (shared device)
   await bao.page.evaluate((pid) => {
     localStorage.setItem(

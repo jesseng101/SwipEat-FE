@@ -1,7 +1,7 @@
 import { test, expect } from '../support/fixtures';
 import { API_URL, PRESETS } from '../support/env';
 import { OPEN_CRITERIA, type Room, type Participant } from '../support/room';
-import { reachVoting, submitVote } from '../support/voting';
+import { reachVoting, submitVote, swipeClick } from '../support/voting';
 import { votingEntrySchema } from '../../src/api/voting-schemas';
 import { roundResultSchema, committedResultSchema } from '../../src/api/result-schemas';
 import { contextStateSchema } from '../../src/api/context-schemas';
@@ -43,7 +43,9 @@ const result = async (person: Participant, code: string) =>
 async function vote(person: Participant, code: string, liked: Set<string>, submit = true) {
   const entry = await deck(person, code);
   for (const place of entry.places) {
-    await person.page.getByTestId(liked.has(place.placeId) ? 'swipe-like' : 'swipe-pass').click();
+    await swipeClick(
+      person.page.getByTestId(liked.has(place.placeId) ? 'swipe-like' : 'swipe-pass'),
+    );
   }
   await expect(person.page.getByTestId('ballot-review')).toBeVisible();
   if (submit) await submitVote(person);

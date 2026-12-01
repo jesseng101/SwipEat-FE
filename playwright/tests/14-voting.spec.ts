@@ -1,6 +1,6 @@
 import { PRESETS } from '../support/env';
 import { expect, test } from '../support/fixtures';
-import { reachVoting, swipeAll, submitVote, submittedCount } from '../support/voting';
+import { reachVoting, swipeAll, submitVote, submittedCount, swipeClick } from '../support/voting';
 
 /**
  * E3-T17 – the Epic 3 voting flow against the real backend (several browser contexts).
@@ -39,7 +39,7 @@ test('three members swipe, review, confirm and submit; others only see Submitted
   });
 
   await test.step('An refreshes mid-swipe and resumes from the local draft', async () => {
-    for (let i = 0; i < 5; i++) await an.page.getByTestId('swipe-like').click();
+    for (let i = 0; i < 5; i++) await swipeClick(an.page.getByTestId('swipe-like'));
     await an.page.reload();
     await expect(an.page.getByTestId('swipe-deck')).toContainText('Card 6 of 20', {
       timeout: 20_000,
@@ -47,7 +47,7 @@ test('three members swipe, review, confirm and submit; others only see Submitted
   });
 
   await test.step('An and the Host finish; everyone ends on Submitted', async () => {
-    for (let i = 5; i < 20; i++) await an.page.getByTestId('swipe-pass').click();
+    for (let i = 5; i < 20; i++) await swipeClick(an.page.getByTestId('swipe-pass'));
     await expect(an.page.getByTestId('ballot-review')).toBeVisible();
     await submitVote(an);
     await swipeAll(host);
@@ -68,7 +68,7 @@ test('a second tab of the same member is read-only until Take Over', async ({ op
   await second.getByRole('button', { name: /take over/i }).click();
   await expect(second.getByTestId('swipe-like')).toBeEnabled({ timeout: 20_000 });
   await expect(bao.page.getByTestId('vote-lease-notice')).toBeVisible({ timeout: 20_000 });
-  for (let i = 0; i < 20; i++) await second.getByTestId('swipe-pass').click();
+  for (let i = 0; i < 20; i++) await swipeClick(second.getByTestId('swipe-pass'));
   await second.getByRole('button', { name: 'Submit Vote', exact: true }).click();
   await second.getByRole('button', { name: 'Confirm Submit', exact: true }).click();
   for (const page of [second, bao.page]) {
