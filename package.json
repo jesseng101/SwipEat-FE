@@ -19,8 +19,9 @@
     "test:watch": "vitest",
     "test:unit": "vitest run src",
     "test:e2e": "vitest run e2e",
+    "test:integration:epic3": "playwright test --project=epic3",
     "test:integration:real": "node scripts/epic2-real-smoke.mjs",
-    "test:playwright": "playwright test",
+    "test:playwright": "playwright test --project=epic2",
     "test:playwright:report": "playwright show-report artifacts/playwright-report"
   },
   "dependencies": {

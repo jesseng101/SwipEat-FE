@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { contextRoute } from '../lib/context-routing';
-import { getErrorMessage } from '../lib/errors';
+import { getErrorMessage, isGenerationFailure } from '../lib/errors';
 import { watchContext } from '../lib/context-realtime';
 import { useRoomTransport } from '../lib/room-transport';
 import { getSession } from '../lib/session';
@@ -110,7 +110,7 @@ function ContextConnection({ roomCode }: { roomCode: string }) {
             : 'Syncing your round… Actions will be available after recovery.'}
         </p>
       )}
-      {error && !(error === 'GENERATION_FAILED' && target.endsWith('/status')) && (
+      {error && !(isGenerationFailure(error) && target.endsWith('/status')) && (
         <div className="mb-4 space-y-3 rounded-xl border border-line bg-brand-50 p-4">
           <p role="alert">{getErrorMessage(error)}</p>
           <p className="text-sm text-muted">Recover the latest round state before continuing.</p>

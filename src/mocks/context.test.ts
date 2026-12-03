@@ -1,3 +1,4 @@
+import { getVoting } from '../api/voting';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -12,6 +13,11 @@ import {
   startContext,
   submitCriteria,
 } from '../api/context';
+import { forceFinishVoting, getRoundResult } from '../api/result';
+import { watchResult } from '../lib/result-realtime';
+import { useResultStore } from '../stores/result';
+import { waitFor } from '@testing-library/react';
+import { setMockResult } from './result-store';
 import { createRoom, getLobby, joinRoom, leaveRoom } from '../api/rooms';
 import { env } from '../config/env';
 import { criteriaInput } from '../test/context-fixtures';
@@ -38,6 +44,70 @@ async function ready(allergy = false, roomCode = code) {
     ),
   );
 }
+
+describe('Epic 4 result recovery', () => {
+  it('uses one round identity across context, voting and result recovery snapshots', async () => {
+    await ready();
+    await generateDeck(code, host, { proceedWithSubmittedOnly: true });
+    const [context, voting, result] = await Promise.all([
+      getContextState(code, host),
+      getVoting(code, host),
+      getRoundResult(code, host),
+    ]);
+    expect(context.round?.roundId).toBe(voting.roundId);
+    expect(result.roundId).toBe(voting.roundId);
+    expect(result.phase).toBe(context.round?.phase);
+  });
+
+  it('checks Host authority and ballot minimum, then returns the same committed result on retry', async () => {
+    await ready();
+    await generateDeck(code, host, { proceedWithSubmittedOnly: true });
+    try {
+      setMockResult(code, 'voting', 1);
+      expect((await getContextState(code, host)).epic4?.hostActions).toEqual({
+        canForceFinish: false,
+        canAbandon: true,
+      });
+      expect((await getContextState(code, token(2))).epic4?.hostActions).toBeNull();
+      await expect(forceFinishVoting(code, token(2))).rejects.toMatchObject({ code: 'NOT_HOST' });
+      await expect(forceFinishVoting(code, host)).rejects.toMatchObject({
+        code: 'INSUFFICIENT_ACCEPTED_BALLOTS',
+      });
+      setMockResult(code, 'voting', 2);
+      const result = await forceFinishVoting(code, host);
+      expect(result).toMatchObject({ trigger: 'HOST_FORCE_FINISH', acceptedVoterCount: 2 });
+      expect(await getRoundResult(code, token(2))).toEqual(result);
+      expect(await forceFinishVoting(code, host)).toEqual(result);
+    } finally {
+      setMockResult(code, null);
+    }
+  });
+
+  it('loads a mock result after the room notification', async () => {
+    await ready();
+    await generateDeck(code, host, { proceedWithSubmittedOnly: true });
+    const previousMock = env.useMock;
+    env.useMock = true;
+    const watcher = watchResult(code, host);
+    try {
+      await waitFor(() => expect(useResultStore.getState().result?.phase).toBe('DECK_READY'));
+      setMockResult(code, 'forced');
+      await waitFor(() =>
+        expect(useResultStore.getState().result).toMatchObject({
+          phase: 'RESOLVED',
+          trigger: 'HOST_FORCE_FINISH',
+          acceptedVoterCount: 2,
+        }),
+      );
+      expect(await getRoundResult(code, token(2))).toEqual(useResultStore.getState().result);
+      expect(useResultStore.getState().epic4?.resultPresentation?.winnerPlace).toBeTruthy();
+    } finally {
+      watcher.stop();
+      env.useMock = previousMock;
+      setMockResult(code, null);
+    }
+  });
+});
 
 describe('Epic 2 mock HTTP flows', () => {
   it('checks missing round before Host authority for Cancel and Generate (review #13)', async () => {

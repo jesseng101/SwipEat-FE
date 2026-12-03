@@ -15,6 +15,7 @@ import { lobbyStateDtoSchema } from '../api/schemas';
 import type { ContextServerToClientEvents, LobbyStateDto } from '../api/types';
 import { env } from '../config/env';
 import { useContextStore, type ContextStore } from '../stores/context';
+import { isGenerationFailure, type GenerationFailureCode } from './errors';
 import { clearSession, getSession, type StoredSession } from './session';
 import { connectLobby, type LobbySocket } from './socket';
 
@@ -65,6 +66,8 @@ export function watchContext(options: Options) {
   let backgroundFailures = 0;
   let deadline: number | undefined;
   let failedRound: number | undefined;
+  /** Which generation failure the round is in (GENERATION_FAILED or CATALOG_UNAVAILABLE). */
+  let failedCode: GenerationFailureCode = 'GENERATION_FAILED';
 
   function stop() {
     if (stopped) return;
@@ -116,10 +119,12 @@ export function watchContext(options: Options) {
   function report(code: string) {
     if (!current()) return;
     if (
-      code === 'GENERATION_FAILED' &&
+      isGenerationFailure(code) &&
       ['COLLECTING', 'GENERATING'].includes(store.getState().state?.round?.phase ?? '')
-    )
+    ) {
       failedRound = store.getState().state?.round?.roundNo;
+      failedCode = code;
+    }
     if (terminal.includes(code)) end(code);
     else store.getState().setError(code);
   }
@@ -182,7 +187,7 @@ export function watchContext(options: Options) {
       store.getState().recover(scope, state);
       if (state.round?.phase !== 'COLLECTING' || state.round.roundNo !== failedRound)
         failedRound = undefined;
-      if (failedRound !== undefined) store.getState().setError('GENERATION_FAILED');
+      if (failedRound !== undefined) store.getState().setError(failedCode);
     } catch (cause) {
       if ((!request.signal.aborted || timedOut) && current() && stamp === revision) {
         const code = timedOut
@@ -323,8 +328,9 @@ export function watchContext(options: Options) {
           (active === undefined || parsed.data.roundNo === active)
         ) {
           failedRound = parsed.data.roundNo;
+          failedCode = parsed.data.error.code;
           resync();
-          store.getState().setError('GENERATION_FAILED');
+          store.getState().setError(parsed.data.error.code);
         } else if (!parsed.success) report('INVALID_RESPONSE');
       },
     ],
@@ -412,6 +418,7 @@ export function watchContext(options: Options) {
         store.getState().markGenerating(scope, round.roundNo);
       } else if (round.phase === 'COLLECTING' && round.lastFailure === 'GENERATION_FAILED') {
         failedRound = round.roundNo;
+        failedCode = 'GENERATION_FAILED';
       }
     } catch {
       // Unavailable/malformed mock storage is handled by normal REST recovery.

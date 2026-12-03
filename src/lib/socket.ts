@@ -1,9 +1,19 @@
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
-import type { ApiErrorResponse, ContextServerToClientEvents, LobbyStateDto } from '../api/types';
+import type {
+  ApiErrorResponse,
+  ContextServerToClientEvents,
+  VotingServerToClientEvents,
+  LobbyStateDto,
+} from '../api/types';
 import { env } from '../config/env';
 
-interface ServerEvents extends ContextServerToClientEvents {
+interface ServerEvents extends ContextServerToClientEvents, VotingServerToClientEvents {
+  'round:resolved': (payload: unknown) => void;
+  'round:phase-changed': (payload: unknown) => void;
+  'round:abandoned': (payload: unknown) => void;
+  'rematch:requested': (payload: unknown) => void;
+  'rematch:declined': (payload: unknown) => void;
   'lobby:state': (state: LobbyStateDto) => void;
   'session:ended': (payload: { reason: 'LEFT' }) => void;
   'room:closed': (payload: { roomCode: string }) => void;

@@ -7,7 +7,7 @@ import type { ContextStateDto } from '../api/types';
 import { GenerationFeedback } from '../components/GenerationFeedback';
 import { RoundActionDialog } from '../components/RoundActionDialog';
 import { useContextActions } from '../lib/context-actions';
-import { getErrorMessage } from '../lib/errors';
+import { getErrorMessage, isGenerationFailure } from '../lib/errors';
 import { getSession } from '../lib/session';
 import { useContextStore, type ContextScope } from '../stores/context';
 
@@ -43,11 +43,11 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
   const state = ctx.state!;
   const status = state.status!;
   const phase = state.round!.phase;
-  const generationFailed = phase === 'COLLECTING' && ctx.error === 'GENERATION_FAILED';
+  const generationFailed = phase === 'COLLECTING' && isGenerationFailure(ctx.error);
   const host = state.me.role === 'HOST';
   const editable = phase === 'COLLECTING' || phase === 'NO_MATCH';
   const recoveryFailed =
-    ctx.error !== null && !['GENERATION_FAILED', 'NO_MATCHING_PLACES'].includes(ctx.error);
+    ctx.error !== null && !isGenerationFailure(ctx.error) && ctx.error !== 'NO_MATCHING_PLACES';
   const unavailable = Boolean(pending) || ctx.reconnecting || ctx.recovering || recoveryFailed;
   const canGenerate = host && phase === 'COLLECTING' && status.canGenerate && !unavailable;
   const canCancel = host && editable && !unavailable;
@@ -99,7 +99,11 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
       current.recovering
     )
       return;
-    if (current.error && !['GENERATION_FAILED', 'NO_MATCHING_PLACES'].includes(current.error))
+    if (
+      current.error &&
+      !isGenerationFailure(current.error) &&
+      current.error !== 'NO_MATCHING_PLACES'
+    )
       return;
     if (
       kind === 'generate' &&
@@ -170,7 +174,7 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
       else if (code === 'GENERATION_IN_PROGRESS') await actions.refresh();
       else {
         setError(code);
-        if (code === 'GENERATION_FAILED') actions.reportError(code);
+        if (isGenerationFailure(code)) actions.reportError(code);
         await actions.refresh();
       }
     } finally {
@@ -243,7 +247,7 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
         </p>
       </header>
       {phase === 'NO_MATCH' && <GenerationFeedback kind="no-match" />}
-      {generationFailed && <GenerationFeedback kind="failed" />}
+      {generationFailed && <GenerationFeedback kind="failed" code={ctx.error} />}
       {editable && status.blockingReason === 'TOO_FEW_PARTICIPANTS' && (
         <div
           role="alert"
@@ -321,7 +325,7 @@ function GroupStatus({ scope, roundNo }: { scope: ContextScope; roundNo: number 
       </p>
       {error &&
         error !== ctx.error &&
-        error !== 'GENERATION_FAILED' &&
+        !isGenerationFailure(error) &&
         error !== 'NO_MATCHING_PLACES' && (
           <p role="alert" className="text-sm text-danger-600">
             {getErrorMessage(error)}
