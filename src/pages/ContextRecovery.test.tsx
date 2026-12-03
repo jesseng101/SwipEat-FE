@@ -1,3 +1,8 @@
+import type * as Environment from '../config/env';
+vi.mock('../config/env', async (original) => {
+  const actual = await original<typeof Environment>();
+  return { env: { ...actual.env, enableEpic3Voting: true } };
+});
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -21,6 +26,7 @@ import { mockRoomStore } from '../mocks/room-store';
 import { server } from '../mocks/server';
 import { routes } from '../routes';
 import { useContextStore } from '../stores/context';
+import { useVotingStore } from '../stores/voting';
 import { criteriaInput } from '../test/context-fixtures';
 import { FakeLobbySocket } from '../test/lobby-socket';
 
@@ -71,7 +77,7 @@ async function open(view: View = 'criteria') {
       criteria: 'Personal criteria',
       status: 'Group completion',
       generating: 'Generating Master Deck',
-      deck: 'Master Deck is ready',
+      deck: 'Evaluate places',
     }[view],
   });
   await waitFor(() => expect(useContextStore.getState().recovering).toBe(false));
@@ -255,20 +261,23 @@ describe('T15 recovery without the T11 Lobby entry dependency', () => {
     await waitFor(() => expect(radius('10 km')).toBeEnabled());
     expect(radius('5 km')).toBeChecked();
   });
-  it('keeps a successful submission on the form if follow-up recovery fails', async () => {
+  it('shows Status for an acknowledged submit even when its follow-up read fails, without unlocking writes', async () => {
     const router = await open();
     server.use(http.get(stateUrl, () => HttpResponse.error(), { once: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit Criteria' }));
     await screen.findByText(
       'Could not connect. Please check your internet connection and try again.',
     );
-    expect(router.state.location.pathname).toBe(`/room/${code}/criteria`);
-    expect(screen.getByRole('button', { name: 'Submit Criteria' })).toBeDisabled();
-    expect((await getMyCriteria(code, token))?.status).toBe('SUBMITTED');
+    await screen.findByRole('heading', { name: 'Group completion' });
+    expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+    expect(screen.queryByRole('button', { name: 'Submit Criteria' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('group-generate')).toBeDisabled();
+    const accepted = await getMyCriteria(code, token);
+    expect(accepted?.status).toBe('SUBMITTED');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Submit Criteria' })).toBeEnabled(),
-    );
+    await waitFor(() => expect(useContextStore.getState().error).toBeNull());
+    expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+    expect((await getMyCriteria(code, token))?.version).toBe(accepted?.version);
   });
   it('reconciles another tab’s newer saved version without discarding unsaved edits', async () => {
     await open();
@@ -346,7 +355,11 @@ describe('T15 recovery without the T11 Lobby entry dependency', () => {
         expect(screen.getByRole('link', { name: 'Back to Home' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
         act(() => socket.server('connect'));
-        expect(useContextStore.getState().error).toBe(errorCode);
+        expect(
+          view === 'deck'
+            ? useVotingStore.getState().termination
+            : useContextStore.getState().error,
+        ).toBe(errorCode);
       },
     );
     it.each(['ROOM_CLOSED', 'ROOM_EXPIRED'] as const)(
@@ -355,7 +368,7 @@ describe('T15 recovery without the T11 Lobby entry dependency', () => {
         const router = await open(view);
         const location = router.state.location.pathname;
         server.use(
-          http.get(stateUrl, () =>
+          http.get(view === 'deck' ? `${env.apiUrl}/api/v1/rooms/${code}/voting` : stateUrl, () =>
             HttpResponse.json(
               { error: { code: errorCode, message: 'SQL private stack' } },
               { status: 410 },

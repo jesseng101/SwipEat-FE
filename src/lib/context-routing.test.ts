@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { env } from '../config/env';
 import { criteriaFixture, deckFixture, stateFixture } from '../test/context-fixtures';
 import { contextRoute } from './context-routing';
+const originalFlag = env.enableEpic3Voting;
+afterEach(() => {
+  env.enableEpic3Voting = originalFlag;
+});
 
 describe('context recovery routing', () => {
   it('allows explicit public Status for an unsubmitted participant but keeps default recovery', () => {
@@ -28,7 +33,29 @@ describe('context recovery routing', () => {
     expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/status');
     state.round!.phase = 'DECK_READY';
     state.deck = deckFixture();
+    env.enableEpic3Voting = false;
     expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/deck');
+    env.enableEpic3Voting = true;
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/vote');
+    state.me.inRound = false;
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00');
+  });
+  it('opens Epic 4 results for waiting members and keeps the voting rollout flag', () => {
+    const state = stateFixture();
+    state.round!.phase = 'VOTING';
+    state.deck = deckFixture();
+    env.enableEpic3Voting = false;
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/deck');
+    env.enableEpic3Voting = true;
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/vote');
+
+    state.me.inRound = false;
+    state.deck = null;
+    expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00');
+    for (const phase of ['FINALIZING', 'TIE_ROULETTE', 'RESOLVED', 'NO_POSITIVE'] as const) {
+      state.round!.phase = phase;
+      expect(contextRoute('FIVE00', state)).toBe('/room/FIVE00/result');
+    }
   });
   it('keeps waiting participants and cancelled rounds in the Lobby', () => {
     const state = stateFixture();

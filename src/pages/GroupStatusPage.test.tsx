@@ -1,3 +1,8 @@
+import type * as Environment from '../config/env';
+vi.mock('../config/env', async (original) => {
+  const actual = await original<typeof Environment>();
+  return { env: { ...actual.env, enableEpic3Voting: true } };
+});
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -14,6 +19,7 @@ import {
 import { getLobby, leaveRoom } from '../api/rooms';
 import { env } from '../config/env';
 import type * as ContextRealtime from '../lib/context-realtime';
+import type * as VotingRealtime from '../lib/voting-realtime';
 import { getSession, saveSession } from '../lib/session';
 import { mockContextStore } from '../mocks/context-store';
 import { mockRoomStore } from '../mocks/room-store';
@@ -54,6 +60,14 @@ afterAll(() => {
   ] as const)
     if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, key, descriptor);
     else Reflect.deleteProperty(HTMLDialogElement.prototype, key);
+});
+vi.mock('../lib/voting-realtime', async (original) => {
+  const actual = await original<typeof VotingRealtime>();
+  return {
+    ...actual,
+    watchVoting: (options: Parameters<typeof actual.watchVoting>[0]) =>
+      actual.watchVoting({ ...options, useMock: true }),
+  };
 });
 const code = 'FIVE00';
 const token = (n = 1) => `mock-token-${code}-${n}`;
@@ -232,7 +246,7 @@ describe('T13 group completion status', () => {
     expect(router.state.location.pathname).toBe(`/room/${code}/status`);
     // A valid { deck: null } response must not become an INVALID_RESPONSE alert.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Master Deck is ready' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Evaluate places' })).not.toBeInTheDocument();
     expect((await getContextState(code, token())).me.waitingReason).toBe(
       'NOT_SUBMITTED_WHEN_PROCEEDED',
     );
@@ -248,7 +262,7 @@ describe('T13 group completion status', () => {
       }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Generate Master Deck' }));
-    await screen.findByRole('heading', { name: 'Master Deck is ready' });
+    await screen.findByRole('heading', { name: 'Evaluate places' });
     expect(bodies).toEqual(['']);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -390,7 +404,7 @@ describe('T13 group completion status', () => {
     } finally {
       release();
     }
-    await screen.findByRole('heading', { name: 'Master Deck is ready' });
+    await screen.findByRole('heading', { name: 'Evaluate places' });
   });
   it('shows No Match and prevents unchanged generation while allowing Review and Cancel', async () => {
     await submissions([2, 3]);
@@ -480,7 +494,37 @@ describe('T13 group completion status', () => {
     expect(screen.queryByText('secret SQL')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('group-generate')).toBeEnabled());
     fireEvent.click(screen.getByTestId('group-generate'));
-    await screen.findByRole('heading', { name: 'Master Deck is ready' });
+    await screen.findByRole('heading', { name: 'Evaluate places' });
+  });
+  it('tells the group the place data is missing (CATALOG_UNAVAILABLE), not that criteria failed', async () => {
+    await submissions([1, 2, 3, 4, 5]);
+    await open();
+    server.use(
+      http.post(
+        generateUrl,
+        async () => {
+          const job = await mockRoomStore.run(() =>
+            mockContextStore.run(() => mockContextStore.beginGenerate(code, token(), {})),
+          );
+          if ('existing' in job) throw new Error('Expected a new job');
+          await mockRoomStore.run(() =>
+            mockContextStore.run(() =>
+              mockContextStore.finishGenerate(code, job, 'GENERATION_FAILED'),
+            ),
+          );
+          return HttpResponse.json(
+            { error: { code: 'CATALOG_UNAVAILABLE', message: 'places is empty' } },
+            { status: 503 },
+          );
+        },
+        { once: true },
+      ),
+    );
+    fireEvent.click(screen.getByTestId('group-generate'));
+    await screen.findByRole('heading', { name: 'Place data is not available' });
+    expect(screen.queryByText('places is empty')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'No matching places' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('group-generate')).toBeEnabled());
   });
   it('disables progression during reconnect and recovery', async () => {
     await submissions([1, 2, 3, 4, 5]);

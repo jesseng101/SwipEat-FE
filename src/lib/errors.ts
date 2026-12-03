@@ -22,6 +22,15 @@ const errorMessages = {
   ROOM_CODE_UNAVAILABLE: 'Could not create a room right now. Please try again.',
   NETWORK_ERROR: 'Could not connect. Please check your internet connection and try again.',
   HTTP_ERROR: 'Could not complete the request. Please try again.',
+  ROUND_CHANGED: 'The round changed while loading. Check the current round and try again.',
+  INSUFFICIENT_ACCEPTED_BALLOTS: 'At least two submitted votes are needed to finish early.',
+  ABANDON_NOT_ALLOWED: 'Voting can no longer be abandoned.',
+  INVALID_PHASE: 'This action is unavailable in the current round.',
+  ROUND_ALREADY_TERMINAL: 'This round has already ended.',
+  REMATCH_REQUIRED: 'Start a rematch from the result screen.',
+  REMATCH_ALREADY_DECLINED: 'The host declined the rematch request.',
+  NO_OPEN_REMATCH_REQUEST: 'There is no open rematch request.',
+  NO_PREVIOUS_CRITERIA: 'There are no previous submitted criteria to copy.',
   INVALID_RESPONSE: 'Could not load the room information. Please try again.',
   SESSION_STORAGE_UNAVAILABLE:
     'Your browser could not save your room session. Please allow site storage and try again.',
@@ -36,10 +45,21 @@ const errorMessages = {
     'Confirm that participants who have not submitted will wait for the next round.',
   DECK_ALREADY_FINALIZED: 'The group’s places are already ready.',
   CRITERIA_LOCKED: 'Criteria are locked because generation has started.',
+  CRITERIA_ALREADY_SUBMITTED: 'Your criteria are already submitted, so a copy cannot replace them.',
   CRITERIA_UNCHANGED: 'Review and change your criteria before trying again.',
   GENERATION_IN_PROGRESS: 'The group’s places are being prepared. Please wait.',
   NO_MATCHING_PLACES: 'No places match the group’s mandatory constraints.',
   GENERATION_FAILED: 'Could not prepare the group’s places. Please try again.',
+  CATALOG_UNAVAILABLE: 'Place data is not available right now. Please try again later.',
+  DECK_INVALID: 'The group’s places could not be loaded. No votes were recorded.',
+  NOT_ROUND_PARTICIPANT: 'A round is in progress. You will join the next one.',
+  ROUND_NOT_READY: 'The voting round is not ready yet. Please wait.',
+  VOTING_TERMINATED: 'This voting round has ended.',
+  ELIGIBILITY_LOST: 'You are no longer eligible to participate in this voting round.',
+  VOTING_TIMED_OUT:
+    'Submission timed out without server confirmation. Your choices are saved. Please check status or retry.',
+  ALREADY_SUBMITTED_CONFLICT: 'Your vote has already been submitted and recorded for this round.',
+  VOTE_CONFLICT: 'Your vote has already been submitted and recorded for this round.',
 };
 
 /** Supports server codes and local client/storage codes; unknown values get a safe fallback. */
@@ -98,4 +118,17 @@ export function getValidationMessage({ field, rule }: ErrorDetail): string {
   }
 
   return 'Please check this value and try again.';
+}
+
+/** Both end in the retryable WF-05 "could not generate" state; CATALOG_UNAVAILABLE = empty catalog. */
+export const GENERATION_FAILURE_CODES = ['GENERATION_FAILED', 'CATALOG_UNAVAILABLE'] as const;
+export type GenerationFailureCode = (typeof GENERATION_FAILURE_CODES)[number];
+export function isGenerationFailure(
+  code: string | null | undefined,
+): code is GenerationFailureCode {
+  return (
+    code !== null &&
+    code !== undefined &&
+    (GENERATION_FAILURE_CODES as readonly string[]).includes(code)
+  );
 }

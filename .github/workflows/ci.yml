@@ -30,5 +30,8 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Typecheck browser tests
+        run: npx tsc -p tsconfig.playwright.json
+
       - name: Test
         run: npm test

@@ -20,7 +20,7 @@ import { mockRoomStore } from '../mocks/room-store';
 import { server } from '../mocks/server';
 import { routes } from '../routes';
 import { useContextStore } from '../stores/context';
-import { criteriaInput } from '../test/context-fixtures';
+import { criteriaFixture, criteriaInput } from '../test/context-fixtures';
 import { CriteriaPage } from './CriteriaPage';
 
 vi.mock('../lib/lobby-realtime', () => ({ watchLobby: vi.fn(() => () => {}) }));
@@ -65,6 +65,75 @@ function fillRequired() {
 }
 
 describe('T12 personal criteria form', () => {
+  it.each([
+    'none',
+    'newer draft',
+    'local edit',
+    'terminal error',
+    'new session',
+    'replaced token',
+  ] as const)(
+    'T17 routes an acknowledged submit after a failed refresh with %s, without losing newer work',
+    async (followUp) => {
+      const state = await getContextState(code, token);
+      const scope = { roomCode: code, participantId: state.me.participantId };
+      useContextStore.getState().activate(scope);
+      useContextStore.getState().recover(scope, state);
+      const refresh = vi.fn(async () => {
+        const store = useContextStore.getState();
+        if (followUp === 'newer draft') {
+          await saveCriteriaDraft(code, token, { ...criteriaInput, radiusKm: 5 });
+          store.recover(scope, await getContextState(code, token));
+        } else if (followUp === 'local edit') store.editDraft({ ...criteriaInput, radiusKm: 10 });
+        if (followUp === 'new session') {
+          const guest = await getContextState(code, 'mock-token-FIVE00-2');
+          saveSession(code, {
+            participantId: guest.me.participantId,
+            participantToken: 'mock-token-FIVE00-2',
+          });
+        }
+        if (followUp === 'replaced token')
+          saveSession(code, {
+            participantId: scope.participantId,
+            participantToken: 'mock-token-FIVE00-1-replaced',
+          });
+        store.setError(followUp === 'terminal error' ? 'ROOM_EXPIRED' : 'NETWORK_ERROR');
+        store.setReconnecting(true);
+        store.setRecovering(false);
+      });
+      const router = createMemoryRouter(
+        [
+          {
+            element: <Outlet context={{ refresh, reportError: vi.fn() }} />,
+            children: [
+              { path: `/room/${code}/criteria`, element: <CriteriaPage /> },
+              { path: `/room/${code}/status`, element: <h1>Group completion</h1> },
+            ],
+          },
+        ],
+        { initialEntries: [`/room/${code}/criteria?edit=true`] },
+      );
+      render(<RouterProvider router={router} />);
+      await screen.findByRole('button', { name: 'Submit Criteria' });
+      fillRequired();
+      fireEvent.click(screen.getByRole('button', { name: 'Submit Criteria' }));
+      await waitFor(() => expect(refresh).toHaveResolved());
+      if (followUp === 'none') {
+        await screen.findByRole('heading', { name: 'Group completion' });
+        expect(router.state.location.pathname).toBe(`/room/${code}/status`);
+        expect(router.state.location.search).toBe('');
+      } else {
+        expect(router.state.location.pathname).toBe(`/room/${code}/criteria`);
+        if (followUp === 'newer draft')
+          expect(selected('Maximum travel distance', '5 km')).toBeChecked();
+        if (followUp === 'local edit')
+          expect(selected('Maximum travel distance', '10 km')).toBeChecked();
+      }
+      // Read recovery is still blocked. This change never unlocks another write.
+      expect(useContextStore.getState().reconnecting).toBe(true);
+      expect((await getMyCriteria(code, token))?.version).toBe(followUp === 'newer draft' ? 2 : 1);
+    },
+  );
   it('shows the demo-data safety notice before dietary/allergy choices (QC B4 / TC_EP2_139)', async () => {
     await open();
     const notice = screen.getByTestId('criteria-demo-notice');
@@ -578,5 +647,68 @@ describe('T12 personal criteria form', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Retry Choices' }));
     await screen.findByRole('button', { name: 'Submit Criteria' });
     expect(selected('Maximum travel distance', '3 km')).toBeChecked();
+  });
+});
+
+describe('E4-T27 copy previous criteria opt-in', () => {
+  const copyUrl = `${criteriaUrl}/copy-previous`;
+  const copied = { ...criteriaFixture(), status: 'DRAFT' as const, version: 1 };
+  function offer(canCopy: boolean) {
+    server.use(
+      http.get(criteriaUrl, () =>
+        HttpResponse.json({ criteria: null, canCopyPreviousCriteria: canCopy }),
+      ),
+    );
+  }
+  it('is hidden when the server does not offer the copy', async () => {
+    offer(false);
+    await open();
+    expect(screen.queryByLabelText('Use my previous criteria')).not.toBeInTheDocument();
+  });
+  it('is off by default, copies on opt-in and loads the draft without submitting', async () => {
+    offer(true);
+    const post = vi.fn(() => HttpResponse.json({ criteria: copied }));
+    server.use(http.post(copyUrl, post));
+    await open();
+    const option = await screen.findByLabelText('Use my previous criteria');
+    expect(option).not.toBeChecked();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(option);
+    await screen.findByText(/Previous criteria loaded as a draft/);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(option).toBeChecked();
+    expect(selected('Maximum travel distance', '3 km')).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Submit Criteria' })).toBeEnabled();
+    expect(screen.queryByRole('heading', { name: 'Group completion' })).not.toBeInTheDocument();
+  });
+  it('shows the server reason and blocks the option when there is nothing to copy', async () => {
+    offer(true);
+    server.use(
+      http.post(copyUrl, () =>
+        HttpResponse.json(
+          { error: { code: 'NO_PREVIOUS_CRITERIA', message: 'none' } },
+          { status: 409 },
+        ),
+      ),
+    );
+    await open();
+    fireEvent.click(await screen.findByLabelText('Use my previous criteria'));
+    await screen.findByText('There are no previous submitted criteria to copy.');
+    expect(screen.getByLabelText('Use my previous criteria')).toBeDisabled();
+  });
+  it('never replaces already submitted criteria and shows CRITERIA_ALREADY_SUBMITTED', async () => {
+    offer(true);
+    server.use(
+      http.post(copyUrl, () =>
+        HttpResponse.json(
+          { error: { code: 'CRITERIA_ALREADY_SUBMITTED', message: 'submitted' } },
+          { status: 409 },
+        ),
+      ),
+    );
+    await open();
+    fireEvent.click(await screen.findByLabelText('Use my previous criteria'));
+    await screen.findByText('Your criteria are already submitted, so a copy cannot replace them.');
+    expect(screen.getByLabelText('Use my previous criteria')).toBeDisabled();
   });
 });

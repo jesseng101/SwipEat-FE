@@ -1104,9 +1104,361 @@ the integration guide records the remaining QA and release checks.
 
 Browser tests drive the real frontend and backend with one isolated browser per participant: `E2E_ENV=staging npm run test:playwright` (or against a local stack with `npm run test:playwright`). The scenarios, variables and known issues are in [`playwright/README.md`](playwright/README.md). `npm test` (Vitest) does not run them.
 
+## Epic 3 foundation (T03, AB#84)
+
+Baseline: Epic 3 BA specification v1.2 (03 Nov 2026) and
+[API/socket contract](https://github.com/jesseng101/SwipEat-BE/blob/dev/docs/api-contract-epic3.md).
+T03 was validated against v0.2.1 at BE `7cdd237`; the BE document is the single source of truth.
+No contract copy is maintained in this repo.
+The contract is the transport source of truth when older task examples differ:
+status uses `{roundId, roster, updatedAt}`, and the draft key/schema follows §6.
+
+- `src/api/voting.ts` / `voting-schemas.ts`: typed entry, status, Submit and
+  Check Status; validates success payloads and preserves a validated own ballot
+  on conflict. Requests time out after 10 seconds; an uncertain Submit never
+  reports acceptance. Caller cancellation remains cancellation.
+- `src/stores/voting.ts`: room/session/round/deck-scoped private in-memory state
+  and local transitions. No reducer makes network requests or persists drafts.
+- `src/lib/voting-realtime.ts`: shares the room transport, recovers on reconnect,
+  ignores other-round/older events, makes Submitted absorbing even at equal
+  timestamps, and clears scoped content on terminal/session change/unmount.
+- With `VITE_ENABLE_EPIC3_VOTING=true`, included participants enter `/room/:roomCode/vote` after Epic 2
+  DECK_READY. Existing `/room/:code/deck` links also hand off there. Waiting and
+  excluded participants remain in Lobby, including a Host outside the round.
+- `VotingPage` renders the interactive Swipe screen (T09, `SwipeDeck` around Huy's T08 PlaceCard)
+  and the existing Leave control: Like / Pass / Undo buttons, a horizontal swipe and Left/Right arrow
+  keys all call the store's `choose` / `undo` (one choice per card, single-step Undo, disabled
+  visibly while syncing). T09 connects the shared T10 draft module for save/restore/cleanup.
+  Review/Confirm remain T12/T13. T11 owns multi-tab coordination; T14/T15 now supply
+  the submitted/terminal screens and public status panel.
+
+### Mock development and verification
+
+Set `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`, restart Vite, and complete the Epic 2 flow with three
+participants to reach the voting shell. No running BE is required.
+Alternatively use the fixture console setup on the app's development origin:
+
+```js
+const code = 'FIVE00';
+const token = 'mock-token-FIVE00-1';
+const context = await import('/src/api/context.ts');
+const session = await import('/src/lib/session.ts');
+const state = await context.startContext(code, token);
+session.saveSession(code, {
+  participantId: state.me.participantId,
+  participantToken: token,
+});
+const input = {
+  radiusKm: 3,
+  budget: 'NO_PREFERENCE',
+  cuisines: ['NO_PREFERENCE'],
+  dietary: [],
+  allergies: [],
+};
+for (const n of [1, 2, 3]) await context.submitCriteria(code, `mock-token-FIVE00-${n}`, input);
+await context.generateDeck(code, token, { proceedWithSubmittedOnly: true });
+location.assign(`/room/${code}/deck`);
+```
+
+On the resulting voting page, development console verification can exercise the
+foundation without claiming the interactive tasks are complete:
+
+```js
+const store = (await import('/src/stores/voting.ts')).useVotingStore;
+const api = await import('/src/api/voting.ts');
+const token = (await import('/src/lib/session.ts')).getSession('FIVE00').participantToken;
+// These actions are local only; inspect Network to confirm zero ballot POSTs.
+for (const p of store.getState().entry.places) store.getState().choose(p.placeId, 'PASS');
+store.getState().confirm();
+store.getState().cancelConfirm();
+// Emulate an explicit Confirm for the mock API smoke check:
+store.getState().confirm();
+store.getState().submitting();
+const s = store.getState();
+const body = {
+  roundId: s.entry.roundId,
+  deckId: s.entry.deckId,
+  deckVersion: s.entry.deckVersion,
+  choices: s.entry.places.map((p) => ({ placeId: p.placeId, decision: s.choices[p.placeId] })),
+  superLikePlaceId: s.superLikePlaceId,
+};
+await api.submitBallot('FIVE00', token, body); // ACCEPTED; mock event locks the shell
+await api.submitBallot('FIVE00', token, body); // ALREADY_ACCEPTED, same ballot
+await api.getMyBallot('FIVE00', token); // authoritative SUBMITTED
+```
+
+Mock controls: import `mockVotingStore` from `/src/mocks/voting-store.ts` and use
+`configure('FIVE00', {size: 1})`, `{size: 12}` or `{size: 20}` before entry (start
+with an upstream deck large enough). `{error: 'DECK_INVALID'}` and the other
+contract errors simulate rejected reads/writes. `{timeout: true}` simulates a send
+that was not accepted; `{loseResponse: true}` accepts but drops its HTTP response,
+so status recovery can still lock the ballot. Clear with `configure(code, {})`.
+Tests can also force errors with `x-swipeat-mock-error`.
+
+MSW emulates accepted server ballots in `swipeat:mock:ballots:v1` localStorage so
+independent mock tabs share server state. This is **mock server storage**, not
+T10 draft persistence; no production voting code uses it. Room and context mocks
+must be reset along with `mockVotingStore.reset()` for a clean fixture run.
+
+### Integration boundaries
+
+- T10/T11 (Đức) owns draft save/restore/cleanup and editor leases. T03 exports the
+  contract `LocalVoteDraft` type and read-only state hooks; it does not claim
+  refresh restoration, disk cleanup or single-editor enforcement is implemented.
+- T05/T07 (Đức) still implements real Submit/Check Status and terminal events.
+  Their contract shapes are available for MSW now; real integration is T17.
+- Merge order confirmed by Thy's re-review of `e67593c`: T03 (#40), then rebase
+  T15 (#32) onto it, then T14 (#33). Their rebases/integration are still pending;
+  this PR does not modify their branches.
+- `src/api/types.ts` and `src/api/voting-schemas.ts` are the shared DTO/validation
+  definitions. `src/api/voting.ts` re-exports schemas and aliases `getVotingEntry`
+  to `getVoting` for **names only**. These exports do not make #32/#33 compatible
+  as-is: consumers must use `roundId`/`me` on entry and the full timestamped status
+  object (`{roundId, roster, updatedAt}`), not an array. Rebase their implementations
+  and fixtures onto the shared contract rather than copying older validators.
+- `watchVoting` is the one route-level observer, shared by the voting page and the Submitted/Waiting
+  screen (T14), and `src/lib/vote-roster.ts` (`mergeVoteRosters`) is the only roster merge rule used by
+  the store. `VotingPage` renders T15's `VoteStatusPanel` from the store roster. The Submitted screen
+  has no fetch or socket lifecycle of its own: it reads the store, so a 401 is terminal, a
+  background error never replaces Submitted, and `ROUND_ADVANCED` keeps an accepted voter on
+  Submitted (the device draft is still cleared).
+  The Submitted/Waiting screen (T14) lives under the canonical voting route at
+  `/room/:roomCode/vote/submitted`. Reuse a single shared price-level
+  validator once #32's `priceLevelSchema` is reconciled; do not keep competing enums.
+- T10 uses the contract section 6 `LocalVoteDraft` (`schemaVersion`,
+  `choices: Record<string, BallotDecision>`, and scoped participant/round/deck identity). `src/lib/vote-draft.ts`
+  is the only persisted draft implementation; the provisional `ballot-draft.ts` from #33 was removed
+  and the Submitted screen clears drafts through `clearVoteDrafts`.
+- Recovery applies the timestamped `/voting/status` roster with entry atomically.
+  A newer socket roster cannot be replaced by an older REST snapshot or an
+  untimestamped entry. Equal timestamps still have the BE-documented membership
+  limitation; a monotonic BE revision is a separate coordinated change.
+- Transient background read failures (network/timeout/5xx) preserve the active
+  phase, including Confirm and Submitting, and show a non-blocking notice. Initial
+  load failures and deterministic deck/round errors use blocking Error; choices
+  remain in memory until valid recovery or lifecycle cleanup.
+  T13 must call `submitFailed(scope, code, httpStatus?)` when its POST fails or times
+  out, rather than `fail()` (which is for background reads). A transient or invalid
+  ballot submit failure returns to Review with choices and Super Like intact;
+  deck/round/invalid-response failures block further editing. Accepted/terminated
+  votes and obsolete scopes cannot be unlocked by a late submit failure.
+  T13 owns Retry/Check Status UI and must explicitly recover and validate the own
+  original ballot from `BallotConflictError` or `GET /voting/ballot/me` before calling
+  `accept()`. `ALREADY_SUBMITTED_CONFLICT` alone does not map to Submitted; this
+  foundation does not claim that the conflict/submit coordinator is implemented.
+  Visibility recovery skips a fresh snapshot for 30 seconds; reconnect and actual
+  invalidation still reconcile. T09 controls must visibly disable/show syncing
+  while `recovering` or `reconnecting`, matching the store's mutation guards.
+- `VITE_ENABLE_EPIC3_VOTING` defaults to **false**. The deployed Epic 2 handoff
+  remains `/room/:roomCode/deck`, with its eligible list and TEAM_SEED notice.
+  Direct voting URLs also return to that deck when disabled. Enable the flag only
+  for T03 development or once the interactive flow and backend are ready; remove
+  the temporary gate as part of the reviewed T09/integration handoff. Existing
+  Epic 2 QA scenarios retain the deck screen with the default configuration.
+
+Run `npm test`, `npm run lint`, `npm run build` and `npm run format:check`.
+`npm test` includes the T03 schema/API, state machine, mock privacy/idempotency,
+socket/recovery and route handoff tests; it does not run QA Playwright.
+
+## Epic 3 Swipe and draft integration (T09, AB#89)
+
+T09 continues PR #46 on `feature/epic3-swipe-screen`, reusing the existing T08
+PlaceCard and the T03 store/observer. Its transport and draft scope follow the
+BE Epic 3 contract **v0.2.2**, including section 6's `LocalVoteDraft` shape.
+
+- Like/Pass buttons, horizontal touch/pointer gestures and Left/Right arrow keys
+  use the same guarded store actions. One card consumes one action; double-clicks,
+  held keys, cancelled/vertical gestures and stale pointer releases do not consume
+  an extra card. Buttons retain keyboard focus when the card changes.
+- Undo reopens only the immediately preceding card. After Undo it stays disabled
+  until another forward choice. The actual final card (N=1..20) goes directly to
+  the existing Review shell; there is no swipe Undo in Review. T12 owns Review
+  toggles and Super Like UI; T13 owns Confirm/Submit/Retry/Check Status.
+- Syncing controls remain visible and disabled. View Details blocks vote inputs.
+  A persistent polite live region announces decisions/Undo; Review receives focus
+  after the final choice. No server request carries in-progress choices.
+- `watchVotingDraft` is a T09 adapter around the one T10 `vote-draft.ts` storage
+  implementation. The route observer owns its lifecycle. Matching drafts restore
+  cursor, choices, Review, Super Like and valid one-step Undo before editing.
+  Every local change is saved synchronously; hydration/background refresh/read-only
+  changes do not rewrite a draft. Storage failures show a warning and retain memory.
+- Accepted votes, terminal/eligibility/session loss and explicit Leave clear saved
+  drafts. Ordinary navigation/refresh retains unfinished data; old scopes cannot
+  write into a replacement session. Invalidated snapshots and mismatched drafts
+  are not restored, and a new round sweeps stale participant/round drafts.
+
+### Manual verification
+
+Use `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`, restart Vite, and
+follow the fixture setup in the T03 section above. The flag stays off by default
+until the remaining voting screens and integration are ready.
+
+1. Like a card, Pass another, then Undo once. Confirm the next Undo is disabled.
+2. Refresh before the last card: choices, progress and the valid Undo window remain.
+3. Complete the deck by buttons or keyboard. The last card opens Review immediately;
+   refresh restores Review. Inspect Network: there are no ballot POSTs during voting.
+4. Check mobile horizontal swipe, a short/vertical drag, double-click and held arrow
+   key; progress must advance only for an intentional single choice. Open/close View
+   Details without advancing, then continue with keyboard focus intact.
+5. Block draft writes (or simulate quota exhaustion): warning appears, controls still
+   work in memory. Submit acceptance/room termination must clear the saved draft.
+6. Test N=1, 12 and 20 using the T03 mock size configuration before entering voting.
+   Those size overrides are development fixtures; reset them for a new scenario.
+
+`npm test` includes card/input, store, draft-lifecycle and routed flow regressions.
+Browser verification uses Edge with MSW and a 375px touch-emulated viewport; it is
+not a physical-device test or the full real-backend T17/QA run.
+
+### T11 coordination (merged)
+
+PR #44 is merged and the shared lease hook is active on the voting route. T17
+verifies real two-tab Take Over and Submitted lock/cleanup, including the guard
+against restoring a draft into an uncertain submission. See the
+[Epic 3 integration guide](docs/epic3-integration.md) for current evidence and QA limits.
+
+## Epic 3 Review & Finalize (T12, AB#94)
+
+Built from T09 PR #46 head `1787a28` on `feature/epic3-review-finalize`.
+This change depends on #46 and must follow it into `dev`; its draft PR targets
+`feature/epic3-swipe-screen` so reviewers see only T12 changes.
+
+- WF-02 shows Liked/Passed groups in locked-deck order, with each place once.
+  Like toggles immediately move the row, restore focus to its toggle in the new
+  group and announce the change through the existing persistent live region.
+- Super Like is optional and limited to one currently Liked place. Its pressed
+  buttons assign, clear or transfer it; moving that place to Passed clears it.
+  All-Passed remains valid with Submit enabled and Super Like unavailable.
+- `isCompleteBallot` is shared by the UI and the store confirmation guard:
+  exactly N explicit LIKE/PASS choices, no extra ids and a valid optional Super Like.
+  Missing/unsupported choices are never interpreted as Pass. Invalid local data
+  disables Submit and asks for a refresh/recovery rather than inventing choices.
+- T09/T10 synchronously save Review toggles and Super Like. Refresh restores the
+  same choices and assignment; public vote status still contains status only.
+- Review mutations are disabled during recovery/reconnect, read-only ownership,
+  confirmation and known `SUBMISSION_UNCONFIRMED`. Live store/scope checks reject
+  stale UI actions after server acceptance or session/phase changes.
+
+### Submit handoff to T13
+
+T12 supplies the local `CONFIRM` transition and complete-ballot guard. T13 replaces
+its original read-only placeholder with the required WF-05 modal and explicit
+Confirm Submit / timeout / Check Status protocol documented below. Opening the
+modal or cancelling it still sends no ballot.
+
+### Verification
+
+Enable `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`; use the T03 fixture
+setup and complete the deck through the T09 controls.
+
+1. Toggle a Passed place into Liked and back; confirm each place occurs once, rows
+   stay in deck order, focus follows the toggle and the new group is announced.
+2. Like two places. Assign Super Like to the first, transfer to the second, clear it
+   and assign it again. Move that place to Passed and verify the assignment clears.
+3. Use only keyboard Tab/Enter/Space for Review controls. Check the pressed states
+   and focused controls as the row changes groups. Try mobile and desktop widths.
+4. Refresh Review: choices and optional Super Like restore. Open Submit Vote and
+   Cancel: both must send zero ballot POSTs; all-Passed is valid without a Super Like.
+5. During recovery/read-only/known unconfirmed state, Review must not mutate choices.
+   Accepted/terminal states hide editable Review. T11 and T13 are now integrated;
+   current real-backend verification is documented in the T17 guide.
+
+Run `npm run lint`, `npm run build`, `npm run format:check` and `npm test`.
+Component/store tests cover AC-06.1..06.3 and AC-07.1..07.4, exact coverage for
+N=1/12/20, invalid state guards, draft restore and no network writes before Confirm.
+
+## Epic 3 Confirm Submit & recovery (T13, AB#98)
+
+Branch `feature/epic3-confirm-submit` starts at T12 head `6ace2b2` (PR #47),
+which itself depends on T09 #46. Keep the stacked diff scoped to T13; synchronize
+and retarget after its parent merges. BE contract v0.2.2 remains authoritative.
+
+- WF-05 is a native modal with Like/Pass counts, optional Super Like, an irreversible
+  warning and Cancel / Confirm Submit. Cancel, Escape and backdrop send nothing.
+  Focus starts on Cancel, stays inside the modal and returns to Submit on cancellation.
+- Only explicit Confirm starts one POST. Controls leave confirmation immediately;
+  repeated clicks cannot create a second request. Success/ALREADY_ACCEPTED locks the
+  own ballot, clears the draft and shows Submitted / Waiting with the shared roster.
+- Transport timeout (10 seconds), network/5xx or an invalid acknowledgment keeps
+  the complete ballot in `UNCONFIRMED`. Review remains read-only, including after
+  background recovery or ownership changes. Check Status never POSTs. Retry first
+  GETs `ballot/me`: Submitted locks without resending; Pending permits resending
+  the same captured ballot only. A failed GET never permits a resend.
+- A small `swipeat:vote-submit:<participantId>:<roundId>` marker stores deck identity
+  and a conflict flag only, never choices. The existing T10 draft still owns all
+  private ballot data. The marker prevents refresh from reopening uncertain choices;
+  acceptance, terminal state and explicit Leave clear it. Blocked storage warns that
+  unsent state may not survive refresh. No local marker ever proves acceptance.
+- A conflicting request displays the original authoritative locked state. An absent
+  or invalid original ballot permits Check Status only, never another POST.
+  Definitive ballot validation rejection permits correction; stale-deck errors block
+  the form and room/session/eligibility termination clears private state.
+- Late results are scoped to the participant session, round and deck. Unmount aborts
+  requests, and old results cannot replace Submitted, terminal or replacement scopes.
+
+### Verification and integration boundaries
+
+With both `VITE_USE_MOCK` and `VITE_ENABLE_EPIC3_VOTING` enabled, complete a deck,
+open Submit and check the summary and keyboard focus. Cancel/Escape/backdrop must
+send zero ballot requests. Confirm must lock after authoritative acceptance.
+For timeout/recovery fixtures use `mockVotingStore.configure` from the T03 mock
+instructions (`timeout`, `loseResponse`). Check Status must not send; Retry must
+check status before sending and retain the original choices. Keep the same fixture
+deck size across reloads; a changed deck intentionally invalidates a stored draft.
+
+Run lint, build, format and the Vitest suite. Tests cover confirmation/cancellation,
+10-second API timeout, double submits, uncertain status, equivalent retry, conflict,
+draft cleanup/refresh, ownership changes and stale results. Browser checks use Edge
+with MSW at 375px and desktop; they do not constitute physical-device or real-BE QA.
+
+## Epic 3 real-backend integration (T17, AB#105)
+
+All FE/BE implementation dependencies are merged. The current API baseline is BE
+contract **v0.2.5**; earlier task sections retain their original implementation
+versions. [The T17 integration guide](docs/epic3-integration.md) documents local DB
+setup (including Prisma Client generation), the merged Submitted route policy,
+transport-failure scenarios, staging rollout and remaining manual acceptance.
+
+Run `npm run test:integration:epic3` against a running real FE/BE stack; it extends
+PR #49 with keyboard/mobile, status-first recovery, conflict and multi-tab cleanup.
+`npm test` remains the separate Vitest suite. The browser checks do not replace a
+physical-device/screen-reader QA run or prove that the deployed staging FE has its
+voting flag enabled. The reviewed staging workflow enables voting on its next dev deployment, with
+`STAGING_ENABLE_EPIC3_VOTING=false` available as an explicit opt-out; the application
+and production defaults stay off. The deployed staging FE must still be verified
+after that deployment.
+
 ## Troubleshooting
 
 - **Blank page or `Invalid environment variables`** – `.env` has a wrong value; copy `.env.example` again.
 - **No `[MSW] Mocking enabled.` in the console** – check `VITE_USE_MOCK=true`, restart `npm run dev`, then hard-reload. Some embedded or private browser windows block service workers; the app then falls back to the real API and logs a warning.
 - **Port 5173 already in use** – stop the other process, or run `npm run dev -- --port 5174` and set the backend's `FRONTEND_URL` to match.
 - **CORS error when calling the backend** – the backend's `FRONTEND_URL` must be exactly `http://localhost:5173` (or the port you use).
+
+## Epic 4 frontend foundation (T14)
+
+Run Vite with `VITE_USE_MOCK=true` and `VITE_ENABLE_EPIC3_VOTING=true`.
+Create a mock room with three members, submit criteria and generate a deck.
+In the browser console, use the room code of that mock room:
+
+```js
+const { setMockResult } = await import('/src/mocks/result-store.ts');
+setMockResult('FIVE00', 'direct');
+```
+
+Open `/room/FIVE00/result` in the same mock session. Switch fixtures to
+`voting`, `finalizing`, `tie`, `all-pass`, `forced`, or `forced-no-positive`
+to check recovery without a live backend. A tie fixture needs two deck places.
+The fixture triggers a refetch on the Result route. These fixtures are in-memory
+and reset on a full reload. On the Result route, verify the winner snapshot,
+trigger and method labels, and counted votes. The tie fixture keeps the winner
+hidden until the T17 roulette is integrated. Rematch entry points are wired in
+T19, and T18 supplies the pending-voter end-of-round flow.
+
+### Force Finish (T15) with MSW
+
+After generating a deck for a room of at least three people, use the mock
+fixture above with `setMockResult('FIVE00', 'voting', 2)` in the Host tab.
+Open voting status as the Host. Force Finish should show the counted and pending
+counts in the confirmation. Cancel should keep the round open. Confirm should
+open the Result route. Use `'voting', 1` to check the insufficient votes state.
+Abandon Voting has a separate control and confirmation in T28.

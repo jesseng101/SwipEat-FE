@@ -1,8 +1,10 @@
 import type { ContextStateDto } from '../api/types';
+import { env } from '../config/env';
+import { isGenerationFailure } from './errors';
 import type { ContextScope, ContextStore } from '../stores/context';
 
 export function isBlockingContextError(code: string | null): boolean {
-  return code !== null && !['GENERATION_FAILED', 'NO_MATCHING_PLACES'].includes(code);
+  return code !== null && !isGenerationFailure(code) && code !== 'NO_MATCHING_PLACES';
 }
 
 /** Recheck live recovery/ownership before accepting local edits or sending a write. */
@@ -31,12 +33,17 @@ export function contextRoute(
 ): string {
   const base = `/room/${encodeURIComponent(roomCode)}`;
   if (!state.round) return base;
+  if (['RESOLVED', 'NO_POSITIVE', 'FINALIZING', 'TIE_ROULETTE'].includes(state.round.phase))
+    return `${base}/result`;
+  if (state.round.phase === 'VOTING' && state.me.inRound)
+    return `${base}/${env.enableEpic3Voting ? 'vote' : 'deck'}`;
   // Explicit public-status navigation lets an unsubmitted Host use Proceed. Waiting
   // participants still recover to Lobby by default and never receive private data/decks.
   if (viewingStatus && (state.me.inRound || state.me.role === 'HOST') && !state.deck)
     return `${base}/status`;
   if (!state.me.inRound) return base;
-  if (state.round.phase === 'DECK_READY') return `${base}/deck`;
+  if (state.round.phase === 'DECK_READY')
+    return `${base}/${env.enableEpic3Voting ? 'vote' : 'deck'}`;
   // An open edit view may show the read-only form while generation starts.
   if (editing && ['COLLECTING', 'NO_MATCH', 'GENERATING'].includes(state.round.phase))
     return `${base}/criteria`;

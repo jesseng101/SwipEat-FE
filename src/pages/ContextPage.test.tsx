@@ -1,3 +1,8 @@
+import type * as Environment from '../config/env';
+vi.mock('../config/env', async (original) => {
+  const actual = await original<typeof Environment>();
+  return { env: { ...actual.env, enableEpic3Voting: true } };
+});
 import { act, render, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
@@ -7,6 +12,7 @@ import { generateDeck, startContext, submitCriteria } from '../api/context';
 import { joinRoom } from '../api/rooms';
 import { env } from '../config/env';
 import type * as ContextRealtime from '../lib/context-realtime';
+import type * as VotingRealtime from '../lib/voting-realtime';
 import { saveSession } from '../lib/session';
 import { mockContextStore } from '../mocks/context-store';
 import { mockRoomStore } from '../mocks/room-store';
@@ -22,6 +28,14 @@ vi.mock('../lib/context-realtime', async (original) => {
     ...actual,
     watchContext: (options: Parameters<typeof actual.watchContext>[0]) =>
       actual.watchContext({ ...options, useMock: true }),
+  };
+});
+vi.mock('../lib/voting-realtime', async (original) => {
+  const actual = await original<typeof VotingRealtime>();
+  return {
+    ...actual,
+    watchVoting: (options: Parameters<typeof actual.watchVoting>[0]) =>
+      actual.watchVoting({ ...options, useMock: true }),
   };
 });
 const code = 'FIVE00';
@@ -72,10 +86,8 @@ describe('Epic 2 recovery route shells', () => {
     );
     await generateDeck(code, token, { proceedWithSubmittedOnly: true });
     const router = renderAt('/room/FIVE00/status');
-    expect(
-      await screen.findByRole('heading', { name: 'Master Deck is ready' }),
-    ).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/room/FIVE00/deck');
+    expect(await screen.findByRole('heading', { name: 'Evaluate places' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/room/FIVE00/vote');
   });
   it('shows a terminal message without automatically redirecting Home', async () => {
     await member();
