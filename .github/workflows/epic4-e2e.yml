@@ -52,7 +52,7 @@ jobs:
           fi
       - uses: actions/checkout@v4
         with:
-          repository: jesseng101/SwipEat-BE
+          repository: jesseng101/SwipEat-BE-Private
           ref: ${{ env.E2E_BE_REF }}
           token: ${{ secrets.E2E_BE_READ_TOKEN }}
           persist-credentials: false
